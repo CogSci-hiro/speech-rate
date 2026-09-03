@@ -1,0 +1,206 @@
+# Cerebral Cortex major-revision analysis protocol
+
+**Protocol ID:** `cercor_revision_2026`
+
+**Frozen:** 2026-09-03
+
+**Status:** result-independent specification; no revised analyses have been run
+
+**Companion configuration:** `config/cercor_revision_2026.yaml`
+
+This document prospectively fixes the analysis choices for the Cerebral Cortex major revision. The submitted-analysis configuration and outputs remain immutable. Revised work must write only beneath the revision namespace `cercor_revision_2026`, and development or smoke-test outputs must never be reported as scientific results.
+
+## 1. Analysis population and event definition
+
+The common analysis sample is fixed at 4,747 matched observations from 30 participants in 15 dyads. The complete analysed DUET dataset contains 32 participants, but only 30 contribute matched self-other events to these analyses.
+
+The event definition is the one implemented in the repository:
+
+- minimum IPU duration: 0.300 s;
+- minimum syllable count: 3;
+- the candidate partner IPU must come from the other speaker in the same dyad, run, and task;
+- the partner offset must lie within plus or minus 1.000 s of self onset;
+- select the eligible candidate whose offset is nearest to self onset;
+- `latency = self onset - partner offset`;
+- positive latency means the selected partner finished before self onset;
+- negative latency means the selected partner overlaps self onset.
+
+The observed latency subsets are fixed descriptive counts: 3,675 positive-latency trials, 1,070 negative-latency trials, and 2 zero-latency trials.
+
+Stable `event_id` values are the row key. All primary self-rate, other-rate, joint, direct-contrast, nested, and variance-partition models must use the identical ordered set of 4,747 common-case event IDs. Every permutation within an analysis must preserve those rows and the effective sample size. The positive-latency control has its prespecified 3,675-row subset and must likewise retain an invariant ordered event set across its permutations.
+
+The repository does not document the upstream pause rule used to create IPU annotations. Until that provenance is supplied, methods text must describe the implemented duration/syllable thresholds and avoid asserting an unverified pause threshold. Calling syllables divided by IPU duration “articulation rate” is conditional on confirming that speech-free pauses were excluded when the annotations were constructed.
+
+## 2. EEG time windows and continuous input
+
+The saved continuous FIF files produced by the submitted continuous preprocessing are the input boundary. They are already sampled at 64 Hz and filtered from 0.1 to 15 Hz. Continuous preprocessing is not repeated or changed in this revision step.
+
+Epochs must contain `-2.0 <= t <= +0.5` s for visualization. Confirmatory anticipatory inference is restricted to `-2.0 <= t < 0` s. At 64 Hz this is expected to comprise 128 pre-onset samples; implementation must derive the mask from the stored time vector and assert that every selected time is strictly negative. The sample at speech onset and all samples after it are excluded from confirmatory pre-speech inference.
+
+The `t >= 0` interval is a separate descriptive/exploratory articulation-and-feedback interval and cannot support claims about anticipatory preparation.
+
+## 3. Epoch-correction variants and output isolation
+
+The stable variant IDs, directories, and filenames are:
+
+| Role | Variant ID | Directory beneath revision output root | Epoch filename |
+|---|---|---|---|
+| Primary revised | `primary_no_epoch_correction` | `epochs/primary_no_epoch_correction/` | `epochs-self_onset_primary_no_epoch_correction.fif` |
+| Sensitivity A | `sensitivity_early_baseline` | `epochs/sensitivity_early_baseline/` | `epochs-self_onset_sensitivity_early_baseline.fif` |
+| Sensitivity B | `sensitivity_preonset_detrend` | `epochs/sensitivity_preonset_detrend/` | `epochs-self_onset_sensitivity_preonset_detrend.fif` |
+| Legacy replication | `legacy_whole_epoch_correction` | `epochs/legacy_whole_epoch_correction/` | `epochs-self_onset_legacy_whole_epoch_correction.fif` |
+
+All derived statistics and figures must repeat the variant ID in their path or filename. Nothing may write to the submitted output paths.
+
+### Primary revised pipeline
+
+No epoch-wise baseline correction and no epoch-wise detrending are applied. The continuous data are already high-pass filtered at 0.1 Hz, and natural conversation provides no reliably neutral trial-specific prestimulus baseline. Confirmatory inference uses only `t < 0`.
+
+### Sensitivity A: early pre-onset baseline
+
+No epoch-wise detrending is applied. Subtract the channel-wise mean over `-2.0 <= t <= -1.5` s from each epoch. Confirmatory inference uses only `t < 0`. This interval avoids future-data leakage but can contain natural conversational activity, so it is a sensitivity analysis rather than an unquestionably neutral baseline.
+
+### Sensitivity B: pre-onset-only linear detrending
+
+For each epoch and channel, fit an intercept and linear time term using only samples with `t < 0`, then subtract the fitted line from every sample in that epoch. No `t >= 0` sample may contribute to estimating the trend. No baseline correction is applied. Confirmatory inference uses only `t < 0`.
+
+### Legacy replication
+
+Reproduce whole-epoch linear detrending and baseline correction over `-2.0 <= t <= +0.5` s only in the explicitly labelled legacy namespace. This is not a definitive revised analysis because post-onset activity contributes to transforming pre-onset samples.
+
+## 4. Statistical inference and exchangeability
+
+Primary coefficient, nested, direct-contrast, and prespecified control tests must not freely shuffle individual trials within participant.
+
+The implementation target is a nuisance-aware reduced-model/Freedman-Lane-style procedure. For each tested coefficient or block, fit the reduced model, retain its fitted values, and circularly shift the complete event-level residual vectors within participant by run. Events are ordered by `self_ipu_onset`, with `event_id` as the deterministic tie-breaker. One shift is drawn independently for each participant-run and permutation, but that run-specific shift is applied identically to all sensor-time features of an event. This preserves local ordering and ensures overlapping epochs are not shuffled independently.
+
+For a participant-run with `n` selected events, admissible shifts are integer offsets `k` satisfying `ceil(n/4) <= k <= floor(3n/4)`, excluding `k = 0` modulo `n`. This middle-half rule prevents near-identity shifts. If a participant-run has fewer than two selected events, its residual row remains fixed; implementation must record the number of such groups and verify that this does not invalidate the test. No row may move between participants or runs.
+
+Permuted outcomes are constructed by adding the shifted residual vector to the corresponding reduced-model fitted value. The same ordered selected rows, design matrix, nuisance fit, missingness mask, and sample size are used in every null iteration. The implementation must fail closed if an iteration changes row identity, introduces a non-finite value, changes effective N, shifts individual sensor-time features separately, or violates the participant-run grouping.
+
+Before scientific use, the construction must be verified mathematically, against the installed lmeEEG API, and with synthetic tests to show that it:
+
+1. preserves the intended nuisance effects;
+2. preserves row identity and sample size;
+3. introduces no missing observations;
+4. applies one event-level shift to every sensor-time feature belonging to that event;
+5. keeps overlapping/neighboring epochs together under the run-wise circular transformation; and
+6. generates the intended null for the tested coefficient or model block.
+
+The current lmeEEG permutation API does not expose this constrained residual-shift scheme, so a verified wrapper/backend extension is required. If circular residual shifting is not defensible for the installed estimator or the observed run structure, implementation must stop and propose a valid nuisance-aware temporal-block alternative for author approval. Ordinary trial shuffling is not an allowed fallback.
+
+Coefficient tests are two-sided. Nested F tests use the positive tail because F is non-negative. TFCE is applied over the complete pre-onset sensor-by-time space, using the existing sensor adjacency only after its channel identity and ordering are verified. Family-wise error is controlled at alpha 0.05 separately for each prespecified scientific contrast.
+
+Permutation stages are fixed as follows:
+
+- smoke/development: 25 permutations, seed namespace beginning at `202609031`; outputs labelled `development_only` and never reported;
+- intermediate validation: 1,000 permutations, seed namespace beginning at `202609032`;
+- definitive reporting: 5,000 permutations, seed namespace beginning at `202609033`.
+
+The companion configuration assigns a fixed contrast-specific seed within each namespace. Permutation counts cannot be changed in response to significance. If a later benchmark estimates more than 48 hours for one 5,000-permutation contrast, stop and report the estimate before requesting any reduction.
+
+## 5. Behavioural convergence model
+
+The primary behavioural model uses the 4,747 common-case observations. For responding participant `i`, calculate their trial-weighted mean partner rate across these observations, `mean_other_i`. Define the grand mean as the unweighted mean of the 30 participant-specific means. Then define:
+
+```text
+other_rate_within  = other_rate - mean_other_i
+other_rate_between = mean_other_i - grand_mean_of_participant_means
+```
+
+The unstandardised primary formula is:
+
+```text
+self_rate ~ other_rate_within + other_rate_between + latency
+          + time_within_run + run
+          + (1 | subject_id) + (0 + other_rate_within | subject_id)
+          + (1 | dyad_id)
+```
+
+`run` is numeric progression, not a categorical factor. The participant intercept and slope are specified as uncorrelated. Fit with maximum likelihood for nested fixed-effect comparisons. The focal local-adaptation test compares this model with an otherwise identical model omitting `other_rate_within`. Report the unstandardised slope in change in self syllables/s per 1 syllable/s within-participant increase in partner rate, a 95% profile-likelihood confidence interval, the likelihood-ratio test, Nakagawa marginal R2, and incremental marginal R2 (full minus reduced). Report a standardised coefficient from a labelled refit in which the outcome and focal within-participant predictor are pooled z-scores over the same rows.
+
+Because `self_rate = syllable_count / duration_s`, self-IPU `duration_s` is excluded from the primary behavioural model. The submitted duration-adjusted fixed-effects specification is refitted on the same common rows as a labelled sensitivity analysis.
+
+If the requested slope model is singular or non-identifiable, use this prespecified simplification sequence and report diagnostics at every step:
+
+1. uncorrelated participant intercept/slope plus dyad intercept, as above;
+2. participant intercept plus dyad intercept, dropping only the unsupported participant slope;
+3. participant intercept alone only if the dyad variance is also estimated at the boundary.
+
+The fixed-effect test may not be interpreted without reporting convergence, gradient/Hessian warnings, singularity, and estimated random-effect variances. If profile confidence intervals fail computationally after the supported random structure is established, use a 2,000-replicate parametric bootstrap with seed `2026090341` and record the fallback.
+
+### Prespecified local-specificity control
+
+For each response event, consider all valid positive-duration partner annotation IPUs in the same dyad, task, and run that meet the canonical 0.300-s and three-syllable thresholds and end strictly before self onset. Sort them by offset, then onset, then stable annotation/event identifier. `other_rate_lag2` is the rate of the second-most-recent completed eligible partner IPU. This definition is frozen before examining its association with self rate.
+
+This control uses only common-case rows with a defined `other_rate_lag2`; its event IDs and attrition are recorded before outcome fitting. Construct within- and between-participant components for `other_rate_lag2` using the same centering rules as above. The full specificity model contains immediate `other_rate_within` and `other_rate_between`, lag-2 within and between terms, the same nuisance covariates, and the maximally supported prespecified random structure. Test the immediate `other_rate_within` term against an otherwise identical reduced model. This tests whether immediate local partner rate explains self rate beyond a non-adjacent completed partner IPU.
+
+## 6. EEG model specification
+
+The primary self-rate, other-rate, joint, direct-contrast, nested, and variance-partition models share the exact 4,747 common-case rows. EEG rate predictors and continuous nuisance predictors are pooled z-scores over that final common sample. `run` remains unstandardised numeric progression.
+
+The primary nuisance covariates are latency, upcoming self-IPU duration, time within run, and numeric run progression. A participant random intercept is represented through the documented lmeEEG approximation. It must not be described as a full sensor-wise mixed model or as including random slopes.
+
+Upcoming self-IPU duration remains in the primary EEG nuisance model to distinguish rate-associated activity from activity associated with total upcoming utterance duration. A prespecified sensitivity model omits duration because duration is mechanically related to `self_rate`.
+
+## 7. Partner-overlap controls
+
+### Control A: positive-latency subset
+
+Refit the other-rate model on the fixed 3,675 trials satisfying `latency > 0`. This tests whether the association survives when the selected partner IPU ended before self onset. Scaling is recomputed and recorded over this fixed control subset; permutation rows and N remain invariant.
+
+### Control B: partner-speech occupancy
+
+For every common-case response onset, collect all valid positive-duration annotations from the partner in the same dyad, task, and run, irrespective of the 0.300-s/three-syllable event-eligibility thresholds. Clip each annotation interval to the half-open confirmatory window `[self_onset - 2.0, self_onset)`, merge overlapping clipped intervals, sum their union duration, and divide by 2.0 s. The resulting `partner_speech_occupancy_pre` lies in `[0, 1]` and measures occupancy by any partner speech, not only the selected IPU.
+
+Before EEG outcome fitting, record its distribution and its Pearson and Spearman associations with other rate, latency, and selected partner-IPU duration. Also report missingness and boundary counts. Do not redefine or transform occupancy after viewing an EEG outcome. Add its pooled z-score as a nuisance covariate to the full common-sample other-rate model.
+
+## 8. Direct self-versus-other EEG contrast
+
+Separately pool-standardise self rate and other rate over the definitive common sample, then define:
+
+```text
+mean_rate       = (self_rate_z + other_rate_z) / 2
+difference_rate = (self_rate_z - other_rate_z) / 2
+```
+
+Fit both terms with latency, upcoming self-IPU duration, time within run, numeric run progression, and the lmeEEG participant random-intercept approximation. If an equivalent joint model has coefficients `beta_self` and `beta_other`, then substitution of `self_rate_z = mean_rate + difference_rate` and `other_rate_z = mean_rate - difference_rate` gives `beta_difference = beta_self - beta_other`. This algebra and coefficient recovery must be verified in a synthetic unit test before scientific data are fitted.
+
+The definitive constrained, two-sided TFCE procedure tests `difference_rate` over `t < 0`. A significant result means only that observable scalp-level associations differ at the identified sensor-time samples. It is not proof of separate representations, anatomical sources, or independent mechanisms.
+
+## 9. Nested models, variance partitioning, and superseded analyses
+
+Nested self-rate and other-rate comparisons use the same common rows and definitive constrained permutation scheme. Their partial F statistics use positive-tail TFCE.
+
+Every constituent variance-partition model uses the same observations. Store and report raw signed self-unique, other-unique, shared, nuisance-model, and total marginal-R2 components. Negative components are not clipped to zero. Store full channel-time maps and exact aggregate summaries, including the nuisance-model marginal R2 benchmark. Variance partitioning is descriptive; nested tests provide inference.
+
+The current commonality/bootstrap analysis is omitted by default because its post-selected ROI and eligibility/bootstrap behavior do not answer a reviewer-required question beyond the direct contrast and nested models. It may be reinstated only after a separate prospective justification and approval. Existing topographic similarity may be omitted or retained as explicitly descriptive; it cannot be cited as evidence that self-rate and other-rate effects differ.
+
+## 10. Reproducibility and provenance
+
+Every revised output must have a machine-readable run manifest containing:
+
+- Git commit hash and dirty-worktree flag;
+- complete resolved configuration and SHA-256 configuration hash;
+- input paths plus identities based on relative path, byte size, and SHA-256 digest;
+- event-selection counts, ordered selected event IDs, and SHA-256 hash of the ordered IDs;
+- model formula and null/reduced formula where applicable;
+- predictor scaling variables, means, standard deviations, degrees-of-freedom convention, and scaling population;
+- epoch-correction variant and exact time masks;
+- permutation construction, constraints, count, contrast-specific seed, and adjacency identity;
+- software, Python, R, and package versions;
+- UTC start/end timestamps, wall-clock runtime, host/compute metadata, and output identities.
+
+Manifest writing and validation are Step 2 implementation work. Scientific execution must refuse to start if the resolved configuration could write into a submitted/legacy output directory or if the manifest cannot be completed.
+
+## 11. Prospective decision gates
+
+- If the corrected pre-onset self-rate effect does not survive, pause before secondary EEG analyses and reassess the central production-planning claim.
+- If the within-participant behavioural effect does not survive, remove the claim of local behavioural convergence.
+- If the other-rate effect does not survive the non-overlap and occupancy controls, interpret the original association as ongoing partner-speech processing rather than evidence relevant to perceptual-to-production transfer.
+- If the direct self-versus-other contrast is not significant, remove claims that the neural effects are distinguishable, separable, or different.
+- No preprocessing, model, permutation, or exclusion choice may be changed merely to recover statistical significance.
+
+## Implementation boundary for Step 1
+
+This protocol and its companion configuration are documentation only. They are not connected to the current Snakemake workflow, schema, or command-line execution. Step 1 does not extract epochs, fit models, run permutations, inspect revised outcomes, or modify submitted artifacts.

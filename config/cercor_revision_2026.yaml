@@ -1,0 +1,377 @@
+cercor_revision_2026:
+  protocol:
+    id: "cercor_revision_2026"
+    frozen_date: "2026-09-03"
+    status: "result_independent_not_executed"
+    document: "docs/cercor_revision_analysis_protocol_2026-09-03.md"
+    execution_enabled: false
+    legacy_configuration_immutable: true
+    legacy_outputs_immutable: true
+
+  paths:
+    continuous_input_kind: "saved_preprocessed_continuous_fif"
+    continuous_input_filter_hz: [0.1, 15.0]
+    continuous_input_sampling_hz: 64.0
+    revision_namespace: "cercor_revision_2026"
+    revised_output_root: "/Users/hiro/Datasets/working/speech-rate-finalising/cercor_revision_2026"
+    forbid_submitted_output_overwrite: true
+
+  population:
+    complete_analysed_participants: 32
+    common_case:
+      observations: 4747
+      participants: 30
+      dyads: 15
+      row_key: "event_id"
+      order_key: ["subject_id", "run", "self_ipu_onset", "event_id"]
+      require_identical_rows_for_comparative_models: true
+      require_identical_rows_across_permutations: true
+    latency_subsets:
+      positive:
+        expression: "latency > 0"
+        observations: 3675
+      negative:
+        expression: "latency < 0"
+        observations: 1070
+      zero:
+        expression: "latency == 0"
+        observations: 2
+
+  events:
+    minimum_ipu_duration_s: 0.300
+    minimum_syllables: 3
+    partner_candidate:
+      speaker: "other_speaker"
+      grouping: ["dyad_id", "run", "task"]
+      offset_relative_to_self_onset_s: [-1.0, 1.0]
+      selection: "nearest_eligible_partner_offset"
+      deterministic_tie_breaker: "stable_event_or_annotation_id"
+    latency:
+      expression: "self_onset - partner_offset"
+      positive_meaning: "partner_finished_before_self_onset"
+      negative_meaning: "partner_overlaps_self_onset"
+    upstream_pause_threshold_verified: false
+
+  eeg_time:
+    extraction_window_s:
+      start: -2.0
+      end: 0.5
+      end_inclusive: true
+    confirmatory_pre_onset_window_s:
+      start: -2.0
+      end: 0.0
+      end_inclusive: false
+      expected_samples_at_64_hz: 128
+      require_all_times_strictly_negative: true
+    post_onset:
+      expression: "t >= 0"
+      role: "descriptive_exploratory_articulation_and_feedback"
+      may_support_anticipatory_claims: false
+
+  epoch_variants:
+    require_variant_in_output_path_and_filename: true
+    primary: "primary_no_epoch_correction"
+    variants:
+      primary_no_epoch_correction:
+        role: "primary_revised"
+        baseline: null
+        detrend: null
+        confirmatory_time_expression: "t < 0"
+        output_directory: "epochs/primary_no_epoch_correction"
+        epoch_filename: "epochs-self_onset_primary_no_epoch_correction.fif"
+      sensitivity_early_baseline:
+        role: "sensitivity_a"
+        baseline:
+          start_s: -2.0
+          end_s: -1.5
+          end_inclusive: true
+        detrend: null
+        confirmatory_time_expression: "t < 0"
+        output_directory: "epochs/sensitivity_early_baseline"
+        epoch_filename: "epochs-self_onset_sensitivity_early_baseline.fif"
+      sensitivity_preonset_detrend:
+        role: "sensitivity_b"
+        baseline: null
+        detrend:
+          kind: "linear"
+          fit_time_expression: "t < 0"
+          apply_to: "full_extracted_epoch"
+          prohibit_fit_information_at_or_after_onset: true
+        confirmatory_time_expression: "t < 0"
+        output_directory: "epochs/sensitivity_preonset_detrend"
+        epoch_filename: "epochs-self_onset_sensitivity_preonset_detrend.fif"
+      legacy_whole_epoch_correction:
+        role: "legacy_replication_only"
+        definitive: false
+        baseline:
+          start_s: -2.0
+          end_s: 0.5
+          end_inclusive: true
+        detrend:
+          kind: "linear"
+          fit_time_expression: "-2.0 <= t <= 0.5"
+          apply_to: "full_extracted_epoch"
+        confirmatory_time_expression: "t < 0"
+        output_directory: "epochs/legacy_whole_epoch_correction"
+        epoch_filename: "epochs-self_onset_legacy_whole_epoch_correction.fif"
+
+  inference:
+    implementation_status: "blocked_pending_verified_backend_extension"
+    method: "reduced_model_freedman_lane_equivalent"
+    permutation_unit: "complete_event_level_sensor_time_residual_vector"
+    permutation_scheme:
+      kind: "circular_shift_reduced_model_residuals"
+      group_by: ["subject_id", "run"]
+      order_by: ["self_ipu_onset", "event_id"]
+      admissible_shift_rule:
+        minimum: "ceil(n_events_in_group / 4)"
+        maximum: "floor(3 * n_events_in_group / 4)"
+        exclude_zero_modulo_n: true
+      groups_with_fewer_than_two_events: "retain_fixed_and_report_count"
+      one_shift_for_all_features_of_event: true
+      preserve_neighbor_order: true
+      preserve_overlapping_epoch_relationships: true
+      preserve_rows_and_sample_size: true
+      prohibit_missingness_changes: true
+      prohibit_ordinary_trial_shuffle_fallback: true
+    reduced_model_construction:
+      permuted_outcome: "reduced_model_fitted_values + circularly_shifted_reduced_model_residuals"
+      preserve_nuisance_fitted_values: true
+    validation_gate:
+      verify_mathematically: true
+      verify_against_installed_lmeeeg_api: true
+      require_synthetic_tests: true
+      assertions:
+        - "nuisance_effects_preserved"
+        - "row_identity_preserved"
+        - "sample_size_preserved"
+        - "no_non_finite_values_introduced"
+        - "same_shift_applied_to_all_features_per_event"
+        - "overlapping_epochs_not_independently_shuffled"
+        - "correct_null_for_tested_coefficient_or_block"
+      invalid_target_action: "stop_and_request_approval_for_valid_temporal_block_alternative"
+    tfce:
+      enabled: true
+      domain: "complete_pre_onset_sensor_time_space"
+      alpha: 0.05
+      familywise_control: "separate_for_each_prespecified_scientific_contrast"
+      adjacency: "mne_default_pending_channel_order_verification"
+    tails:
+      signed_coefficients: "two_sided"
+      nested_f: "positive"
+    permutation_stages:
+      smoke:
+        n_permutations: 25
+        label: "development_only_never_report"
+        seed_namespace: 202609031
+        seeds:
+          self_rate: 2026090311
+          other_rate: 2026090312
+          difference_rate: 2026090313
+          nested_drop_self_rate: 2026090314
+          nested_drop_other_rate: 2026090315
+          other_rate_positive_latency: 2026090316
+          other_rate_occupancy_adjusted: 2026090317
+          self_rate_no_duration: 2026090318
+      intermediate:
+        n_permutations: 1000
+        label: "validation_not_definitive"
+        seed_namespace: 202609032
+        seeds:
+          self_rate: 2026090321
+          other_rate: 2026090322
+          difference_rate: 2026090323
+          nested_drop_self_rate: 2026090324
+          nested_drop_other_rate: 2026090325
+          other_rate_positive_latency: 2026090326
+          other_rate_occupancy_adjusted: 2026090327
+          self_rate_no_duration: 2026090328
+      definitive:
+        n_permutations: 5000
+        label: "reported"
+        seed_namespace: 202609033
+        seeds:
+          self_rate: 2026090331
+          other_rate: 2026090332
+          difference_rate: 2026090333
+          nested_drop_self_rate: 2026090334
+          nested_drop_other_rate: 2026090335
+          other_rate_positive_latency: 2026090336
+          other_rate_occupancy_adjusted: 2026090337
+          self_rate_no_duration: 2026090338
+    runtime_gate:
+      maximum_hours_per_5000_permutation_contrast_without_approval: 48
+      action_if_exceeded: "stop_report_estimate_request_approval_before_reduction"
+      prohibit_significance_contingent_changes: true
+
+  behavioural:
+    common_case_observations: 4747
+    centering:
+      participant_mean: "trial_weighted_mean_other_rate_within_responding_participant"
+      grand_mean: "unweighted_mean_of_30_participant_specific_means"
+      other_rate_within: "other_rate - participant_mean"
+      other_rate_between: "participant_mean - grand_mean"
+    primary:
+      formula: "self_rate ~ other_rate_within + other_rate_between + latency + time_within_run + run + (1 | subject_id) + (0 + other_rate_within | subject_id) + (1 | dyad_id)"
+      run_representation: "numeric_progression"
+      include_self_ipu_duration: false
+      estimator_for_fixed_effect_comparison: "maximum_likelihood"
+      focal_test: "other_rate_within"
+      reduced_model: "primary_formula_without_other_rate_within_fixed_effect"
+      random_slope_intercept_correlation: false
+    duration_adjusted_sensitivity:
+      label: "submitted_duration_adjusted_specification"
+      include_self_ipu_duration: true
+      use_same_common_case_rows: true
+    reporting:
+      unstandardised_units: "change_in_self_syllables_per_second_per_one_syllable_per_second_within_participant_partner_rate_increase"
+      confidence_interval:
+        level: 0.95
+        primary_method: "profile_likelihood"
+        fallback_method: "parametric_bootstrap"
+        fallback_replicates: 2000
+        fallback_seed: 2026090341
+      inferential_test: "likelihood_ratio_full_vs_reduced"
+      marginal_r2: "nakagawa"
+      incremental_marginal_r2: "full_minus_reduced_same_rows_and_random_structure"
+      standardised_effect: "refit_with_outcome_and_focal_predictor_pooled_z_scores_on_same_rows"
+      diagnostics: ["optimizer_convergence", "gradient", "hessian", "singularity", "random_effect_variances"]
+    random_effect_simplification_sequence:
+      - "uncorrelated_participant_intercept_and_within_slope_plus_dyad_intercept"
+      - "participant_intercept_plus_dyad_intercept"
+      - "participant_intercept_only_if_dyad_variance_is_at_boundary"
+    local_specificity:
+      partner_pool: "same_dyad_task_run_canonical_eligible_partner_ipus_ending_strictly_before_self_onset"
+      canonical_minimum_duration_s: 0.300
+      canonical_minimum_syllables: 3
+      order_by: ["partner_offset", "partner_onset", "stable_annotation_or_event_id"]
+      predictor: "rate_of_second_most_recent_completed_eligible_partner_ipu"
+      predictor_name: "other_rate_lag2"
+      missing_lag2_action: "exclude_from_local_specificity_control_only_and_report_event_ids_and_attrition"
+      centering: "same_within_between_rules_as_immediate_other_rate"
+      full_model_contains:
+        - "other_rate_within"
+        - "other_rate_between"
+        - "other_rate_lag2_within"
+        - "other_rate_lag2_between"
+        - "latency"
+        - "time_within_run"
+        - "numeric_run"
+      focal_test: "immediate_other_rate_within_beyond_lag2"
+
+  eeg_models:
+    common_case_observations: 4747
+    common_models: ["self_rate", "other_rate", "joint", "direct_contrast", "nested", "variance_partition"]
+    scaling:
+      method: "pooled_z_score"
+      population: "final_common_analysis_sample"
+      ddof: 0
+      rate_predictors_standardized_separately: true
+      run_standardized: false
+    nuisance_covariates:
+      - "latency"
+      - "duration_s"
+      - "time_within_run"
+      - "run"
+    run_representation: "numeric_progression"
+    random_effects:
+      group: "subject_id"
+      structure: "lmeeeg_random_intercept_approximation"
+      equivalent_to_full_sensorwise_random_slope_mixed_model: false
+    self_rate_duration_sensitivity:
+      omit: "duration_s"
+      reason: "mechanically_related_to_self_rate"
+
+  partner_overlap_controls:
+    positive_latency:
+      model: "other_rate"
+      expression: "latency > 0"
+      observations: 3675
+      scaling_population: "fixed_positive_latency_subset"
+      preserve_rows_across_permutations: true
+    occupancy:
+      predictor: "partner_speech_occupancy_pre"
+      annotation_pool: "all_valid_positive_duration_partner_annotations_same_dyad_task_run"
+      apply_canonical_event_thresholds: false
+      window_s:
+        start_relative_to_self_onset: -2.0
+        end_relative_to_self_onset: 0.0
+        end_inclusive: false
+      algorithm: "clip_intervals_merge_overlaps_sum_union_duration_divide_by_2_seconds"
+      range: [0.0, 1.0]
+      standardize_for_model: true
+      add_to: "full_common_sample_other_rate_model"
+      prefit_predictor_only_checks:
+        associations: ["pearson", "spearman"]
+        against: ["other_rate", "latency", "other_ipu_duration"]
+        report: ["distribution", "missingness", "zero_count", "one_count"]
+      prohibit_outcome_informed_redefinition: true
+
+  direct_contrast:
+    common_case_required: true
+    self_rate_z: "pooled_z_score_self_rate_over_common_sample"
+    other_rate_z: "pooled_z_score_other_rate_over_common_sample"
+    mean_rate: "(self_rate_z + other_rate_z) / 2"
+    difference_rate: "(self_rate_z - other_rate_z) / 2"
+    coefficient_identity: "beta_difference_rate = beta_self_rate - beta_other_rate"
+    formula: "~ mean_rate + difference_rate + latency + duration_s + time_within_run + run"
+    tested_predictor: "difference_rate"
+    require_algebraic_verification: true
+    require_synthetic_unit_test_before_scientific_fit: true
+    inference: "definitive_constrained_two_sided_pre_onset_tfce"
+    interpretation_limit: "scalp_level_associations_differ_not_proof_of_separate_representations_sources_or_mechanisms"
+
+  nested_models:
+    common_case_required: true
+    inference: "definitive_constrained_positive_tail_f_tfce"
+    comparisons:
+      - "drop_self_rate_from_joint_model"
+      - "drop_other_rate_from_joint_model"
+
+  variance_partition:
+    common_case_required: true
+    identical_rows_every_constituent_model: true
+    report_raw_signed_components: true
+    clip_negative_components: false
+    descriptive_not_inferential: true
+    report_nuisance_model_marginal_r2: true
+    save_channel_time_maps: true
+    save_exact_aggregate_summaries: true
+
+  superseded_analyses:
+    commonality_bootstrap:
+      default_decision: "omit"
+      reason: "post_selection_circularity_and_eligibility_problems"
+      reinstatement_requires_prospective_justification_and_approval: true
+    topographic_similarity:
+      allowed_role: "descriptive_only_or_omit"
+      may_support_difference_claim: false
+
+  provenance_manifest:
+    implementation_status: "planned_not_implemented"
+    format: "machine_readable"
+    required_fields:
+      - "git_commit_hash"
+      - "git_dirty_flag"
+      - "complete_resolved_configuration"
+      - "configuration_sha256"
+      - "input_relative_paths_sizes_and_sha256"
+      - "event_selection_counts"
+      - "ordered_selected_event_ids"
+      - "ordered_selected_event_ids_sha256"
+      - "model_formula"
+      - "reduced_or_null_formula"
+      - "predictor_scaling_parameters_and_population"
+      - "epoch_variant_and_time_masks"
+      - "permutation_scheme_count_seed_and_adjacency"
+      - "software_python_r_and_package_versions"
+      - "utc_start_end_runtime_and_compute_metadata"
+      - "output_identities"
+    fail_closed_if_incomplete: true
+
+  decision_gates:
+    corrected_preonset_self_rate_not_significant: "pause_secondary_eeg_and_reassess_production_planning_claim"
+    within_participant_behaviour_not_significant: "remove_local_behavioural_convergence_claim"
+    other_rate_fails_overlap_controls: "interpret_as_ongoing_partner_speech_processing_not_perceptual_to_production_transfer"
+    direct_contrast_not_significant: "remove_distinguishable_separable_or_different_neural_effect_claims"
+    prohibit_significance_driven_choice_changes: true
