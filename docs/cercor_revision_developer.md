@@ -166,3 +166,22 @@ transformation masks, and serialization/reload differences. It does not filter,
 resample, reject, interpolate, run ICA, fit a model, calculate an inferential
 statistic, or inspect a rate-related EEG effect. Execution is currently restricted to
 the non-reportable development level.
+
+## Validate the constrained permutation backend
+
+The existing implementation trace is in
+`cercor_revision_permutation_trace_2026-09-03.md`; the verified wrapper and schedule
+format are described in `cercor_revision_permutation_backend.md`. A planning-only
+check is:
+
+```bash
+PYTHONPATH=src python -m rate.cli.main cercor-validate-permutations \
+  --config config/cercor_revision_2026.yaml \
+  --level development \
+  --dry-run
+```
+
+Execution is synthetic-only and restricted to the protected development namespace.
+It uses the frozen 25-permutation count and seed, serializes the explicit schedule and
+participant-run block table, exercises actual reduced and full mixed-model fits, and
+records logical and file hashes in provenance. It never accepts a study-data path.

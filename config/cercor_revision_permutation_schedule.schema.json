@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cercor_revision_permutation_schedule.schema.json",
+  "title": "Cerebral Cortex constrained permutation schedule metadata",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "algorithm",
+    "seed",
+    "effective_seed",
+    "n_permutations",
+    "n_rows",
+    "ordered_event_ids_sha256",
+    "block_identity_sha256",
+    "schedule_sha256",
+    "schedule_file",
+    "schedule_file_sha256",
+    "movable_block_count",
+    "singleton_block_count",
+    "complete_transformation_space_size",
+    "admissible_nonidentity_schedule_count",
+    "identity_redraws",
+    "duplicate_redraws",
+    "blocks",
+    "invariants"
+  ],
+  "properties": {
+    "schema_version": {"const": "1.0.0"},
+    "algorithm": {"const": "uniform_direct_product_cyclic_shifts_excluding_global_identity"},
+    "seed": {"type": "integer"},
+    "effective_seed": {"type": "integer", "minimum": 0},
+    "n_permutations": {"type": "integer", "minimum": 1},
+    "n_rows": {"type": "integer", "minimum": 1},
+    "ordered_event_ids_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "block_identity_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "schedule_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "schedule_file": {"type": "string", "minLength": 1},
+    "schedule_file_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "movable_block_count": {"type": "integer", "minimum": 1},
+    "singleton_block_count": {"type": "integer", "minimum": 0},
+    "complete_transformation_space_size": {"type": "string", "pattern": "^[0-9]+$"},
+    "admissible_nonidentity_schedule_count": {"type": "string", "pattern": "^[0-9]+$"},
+    "identity_redraws": {"type": "integer", "minimum": 0},
+    "duplicate_redraws": {"type": "integer", "minimum": 0},
+    "blocks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "block_index", "subject_id", "run", "size", "movable",
+          "chronological_row_indices", "chronological_event_ids"
+        ],
+        "properties": {
+          "block_index": {"type": "integer", "minimum": 0},
+          "subject_id": {"type": "string", "minLength": 1},
+          "run": {"type": "string", "minLength": 1},
+          "size": {"type": "integer", "minimum": 1},
+          "movable": {"type": "boolean"},
+          "chronological_row_indices": {
+            "type": "array", "minItems": 1,
+            "items": {"type": "integer", "minimum": 0}
+          },
+          "chronological_event_ids": {
+            "type": "array", "minItems": 1,
+            "items": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    },
+    "invariants": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bijection_each_schedule",
+        "within_participant_run_only",
+        "same_row_map_all_features",
+        "individual_zero_offsets_allowed",
+        "global_identity_excluded",
+        "global_schedules_unique",
+        "schedule_independent_of_response_predictors_variant_and_results"
+      ],
+      "properties": {
+        "bijection_each_schedule": {"const": true},
+        "within_participant_run_only": {"const": true},
+        "same_row_map_all_features": {"const": true},
+        "individual_zero_offsets_allowed": {"const": true},
+        "global_identity_excluded": {"const": true},
+        "global_schedules_unique": {"const": true},
+        "schedule_independent_of_response_predictors_variant_and_results": {"const": true}
+      }
+    }
+  }
+}

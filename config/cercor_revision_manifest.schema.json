@@ -191,6 +191,37 @@
         "checks": {"type": "array", "items": {"type": "string"}},
         "failures": {"type": "array", "items": {"type": "string"}}
       }
+    },
+    "permutation_backend": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "synthetic_only",
+        "algorithm",
+        "seed",
+        "schedule_sha256",
+        "ordered_event_ids_sha256",
+        "block_identity_sha256",
+        "residual_definition",
+        "full_model_refit_each_permutation",
+        "explicit_schedule_supported_by_local_wrapper",
+        "installed_lmeeeg_permutation_api_used"
+      ],
+      "properties": {
+        "synthetic_only": {"const": true},
+        "algorithm": {"const": "uniform_direct_product_cyclic_shifts_excluding_global_identity"},
+        "seed": {"type": "integer"},
+        "schedule_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "ordered_event_ids_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "block_identity_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "residual_definition": {"type": "string", "minLength": 1},
+        "full_model_refit_each_permutation": {"const": true},
+        "explicit_schedule_supported_by_local_wrapper": {"const": true},
+        "installed_lmeeeg_permutation_api_used": {"const": false},
+        "serialized_schedule_file_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "schedule_schema_validated": {"const": true},
+        "schedule_roundtrip_validated": {"const": true}
+      }
     }
   }
 }
