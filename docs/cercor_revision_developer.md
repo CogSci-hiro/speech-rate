@@ -143,3 +143,26 @@ all counts and identities before writing a Parquet table, deterministic CSV,
 validation summary, trial-count table, data dictionary, and atomic provenance
 manifest. Existing destinations are never overwritten. The current command refuses
 non-development execution; promotion requires a later, separately reviewed step.
+
+## Extract protected development epochs
+
+The epoch implementation and its traced legacy behavior are documented in
+`cercor_revision_epoch_trace_2026-09-03.md`. Plan one frozen variant without loading
+EEG samples or creating outputs:
+
+```bash
+PYTHONPATH=src python -m rate.cli.main cercor-build-epochs \
+  --config config/cercor_revision_2026.yaml \
+  --variant primary_no_epoch_correction \
+  --level development \
+  --dry-run
+```
+
+Omitting `--dry-run` loads only one recording and retains only one participant's
+epochs at a time. Each variant receives a separate protected run identity and
+manifest. The command fails closed on canonical hashes, event coverage, boundaries,
+source identity, sampling frequency, channel order, bad annotations/channels,
+transformation masks, and serialization/reload differences. It does not filter,
+resample, reject, interpolate, run ICA, fit a model, calculate an inferential
+statistic, or inspect a rate-related EEG effect. Execution is currently restricted to
+the non-reportable development level.

@@ -9,6 +9,13 @@ from rate.revision.config import (
     load_cercor_revision_config,
 )
 from rate.revision.identity import RevisionRunSpec, RunLevel, build_run_identity
+from rate.revision.epochs import (
+    EpochTimeGeometry,
+    SourceInventory,
+    apply_epoch_variant,
+    build_time_geometry,
+    extract_epoch_variant,
+)
 from rate.revision.metadata import (
     CANONICAL_COLUMNS,
     CanonicalMetadataResult,
@@ -34,6 +41,7 @@ __all__ = [
     "DEFAULT_REVISION_CONFIG_PATH",
     "CANONICAL_COLUMNS",
     "CanonicalMetadataResult",
+    "EpochTimeGeometry",
     "REVISION_ID",
     "RevisionConfig",
     "RevisionConfigError",
@@ -43,16 +51,20 @@ __all__ = [
     "RevisionRunSpec",
     "RunLevel",
     "ScientificRunMetadata",
+    "SourceInventory",
     "UnsafeRevisionPathError",
     "GitState",
     "InputIdentity",
     "base_manifest_payload",
+    "apply_epoch_variant",
     "build_canonical_metadata",
     "build_run_identity",
+    "build_time_geometry",
     "canonical_table_hash",
     "capture_git_state",
     "configuration_hash",
     "event_id_set_hash",
+    "extract_epoch_variant",
     "identify_input",
     "load_cercor_revision_config",
     "ordered_id_hash",

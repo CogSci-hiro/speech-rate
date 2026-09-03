@@ -18,6 +18,7 @@ _COMMANDS = {
     "write-manifest": "rate.cli.commands.write_manifest",
     "cercor-revision-dry-run": "rate.cli.commands.cercor_revision_dry_run",
     "cercor-build-metadata": "rate.cli.commands.cercor_build_metadata",
+    "cercor-build-epochs": "rate.cli.commands.cercor_build_epochs",
     "dataset-index": "rate.cli.commands.dataset_index",
     "build-events": "rate.cli.commands.build_events",
     "preprocess-subject": "rate.cli.commands.preprocess_subject",
