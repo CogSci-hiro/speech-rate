@@ -363,6 +363,32 @@ def test_manifest_completes_atomically(tmp_path: Path) -> None:
     assert not list(plan.manifest_path.parent.glob(f".{plan.manifest_path.name}.tmp-*"))
 
 
+def test_manifest_records_validated_metadata_atomically(tmp_path: Path) -> None:
+    plan = _development_plan(tmp_path)
+    payload = _manifest_payload(plan)
+    session = RevisionManifestSession(plan.manifest_path, payload).start()
+
+    session.record_validated_metadata(
+        ordered_event_ids_sha256="b" * 64,
+        total_trials=4747,
+        participants=30,
+        dyads=15,
+        validation_checks=["canonical_metadata_integrity"],
+        warnings=["synthetic warning"],
+    )
+    running = json.loads(plan.manifest_path.read_text(encoding="utf-8"))
+
+    assert running["selected_events"] == {
+        "ordered_event_ids_sha256": "b" * 64,
+        "total_trials": 4747,
+        "participants": 30,
+        "dyads": 15,
+    }
+    assert "canonical_metadata_integrity" in running["validation_results"]["checks"]
+    assert "synthetic warning" in running["warnings"]
+    session.fail(RuntimeError("test cleanup"))
+
+
 @pytest.mark.parametrize(
     ("error", "expected_status"),
     [

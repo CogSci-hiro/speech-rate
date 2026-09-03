@@ -422,6 +422,37 @@ class RevisionManifestSession:
         self._write()
         return self.path
 
+    def record_validated_metadata(
+        self,
+        *,
+        ordered_event_ids_sha256: str,
+        total_trials: int,
+        participants: int,
+        dyads: int,
+        validation_checks: Sequence[str],
+        warnings: Iterable[str] = (),
+    ) -> None:
+        """Atomically enrich a running manifest after metadata validation."""
+        self._require_started()
+        if self.payload["lifecycle"]["status"] != "running":
+            raise RevisionConfigError(
+                "Validated metadata can only be recorded in a running manifest."
+            )
+        self.payload["selected_events"] = {
+            "ordered_event_ids_sha256": str(ordered_event_ids_sha256),
+            "total_trials": int(total_trials),
+            "participants": int(participants),
+            "dyads": int(dyads),
+        }
+        existing_checks = list(self.payload["validation_results"]["checks"])
+        self.payload["validation_results"]["checks"] = list(
+            dict.fromkeys(
+                [*existing_checks, *(str(item) for item in validation_checks)]
+            )
+        )
+        self.payload["warnings"].extend(str(item) for item in warnings)
+        self._write()
+
     def fail(self, error: BaseException, *, interrupted: bool = False) -> Path:
         self._require_started()
         self.payload["lifecycle"].update(

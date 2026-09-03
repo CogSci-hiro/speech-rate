@@ -120,3 +120,26 @@ PYTHONPATH=src python -m rate.cli.main cercor-revision-dry-run \
 The JSON display includes the complete resolved configuration, configuration hash, Git state, deterministic identity, input identities, protected outputs, manifest path, reporting level, warnings, and failures. Development mode permits a dirty tree but records a conspicuous warning. Definitive mode fails closed on a dirty/wrong-branch state or while the constrained permutation backend remains unverified.
 
 This infrastructure does not register a Snakemake scientific target, extract epochs, generate an event table, or write beneath the legacy output namespace.
+
+## Build canonical revision metadata
+
+The dedicated metadata command reads only the submitted event selection, speech-event
+metadata, and source IPU annotations. It does not read EEG samples, generate epochs,
+fit models, run permutations, inspect scientific outcomes, or make figures. First
+inspect the complete plan without creating directories or files:
+
+```bash
+PYTHONPATH=src python -m rate.cli.main cercor-build-metadata \
+  --config config/cercor_revision_2026.yaml \
+  --level development \
+  --dry-run
+```
+
+After the plan qualifies, omit `--dry-run` to create one non-reportable development
+bundle. The command reconstructs the submitted common-case sequence, adds the frozen
+within-between partner-rate decomposition, the amended sequence-relative lag-2
+control, and partner-speech occupancy in `[self_onset-2.0, self_onset)`. It validates
+all counts and identities before writing a Parquet table, deterministic CSV,
+validation summary, trial-count table, data dictionary, and atomic provenance
+manifest. Existing destinations are never overwritten. The current command refuses
+non-development execution; promotion requires a later, separately reviewed step.

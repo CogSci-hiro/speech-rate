@@ -17,6 +17,7 @@ _COMMANDS = {
     "validate-config": "rate.cli.commands.validate_config",
     "write-manifest": "rate.cli.commands.write_manifest",
     "cercor-revision-dry-run": "rate.cli.commands.cercor_revision_dry_run",
+    "cercor-build-metadata": "rate.cli.commands.cercor_build_metadata",
     "dataset-index": "rate.cli.commands.dataset_index",
     "build-events": "rate.cli.commands.build_events",
     "preprocess-subject": "rate.cli.commands.preprocess_subject",
@@ -48,8 +49,12 @@ def _load_command_module(module_path: str) -> object | None:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     """Build the top-level parser with registered subcommands."""
-    parser = argparse.ArgumentParser(prog="rate", description="speech-rate mass-univariate scaffold")
-    subparsers = parser.add_subparsers(dest="command", required=True, metavar="<command>")
+    parser = argparse.ArgumentParser(
+        prog="rate", description="speech-rate mass-univariate scaffold"
+    )
+    subparsers = parser.add_subparsers(
+        dest="command", required=True, metavar="<command>"
+    )
 
     available_commands: dict[str, object] = {}
     for name, module_path in _COMMANDS.items():
@@ -57,22 +62,31 @@ def build_arg_parser() -> argparse.ArgumentParser:
         if module is None:
             continue
         available_commands[name] = module
-        add_subparser = getattr(module, "add_subparser", None) or getattr(module, "register_subparser", None)
+        add_subparser = getattr(module, "add_subparser", None) or getattr(
+            module, "register_subparser", None
+        )
         if add_subparser is None:
-            raise RuntimeError(f"CLI command module for '{name}' is missing add_subparser().")
+            raise RuntimeError(
+                f"CLI command module for '{name}' is missing add_subparser()."
+            )
         add_subparser(subparsers)
 
     parser.set_defaults(_available_commands=available_commands)
     return parser
 
 
-def _load_command_config(args: argparse.Namespace, module: object) -> Mapping[str, Any] | None:
+def _load_command_config(
+    args: argparse.Namespace, module: object
+) -> Mapping[str, Any] | None:
     """Load validated config for commands that require the main config."""
     if not bool(getattr(module, "REQUIRES_CONFIG", False)):
         return None
     if not hasattr(args, "config"):
         raise RuntimeError("Internal error: subcommand args missing --config.")
-    return load_and_validate_config(Path(args.config), schema_path=Path(getattr(args, "schema", "config/schema.json")))
+    return load_and_validate_config(
+        Path(args.config),
+        schema_path=Path(getattr(args, "schema", "config/schema.json")),
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
