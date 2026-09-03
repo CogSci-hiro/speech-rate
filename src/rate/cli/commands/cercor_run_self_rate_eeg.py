@@ -1,0 +1,547 @@
+"""Run the protected intermediate Step 7 self-rate EEG gatekeeper."""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from argparse import ArgumentParser, Namespace
+from pathlib import Path
+from typing import Any, Mapping
+
+import numpy as np
+import pandas as pd
+
+from rate.revision import (
+    DEFAULT_REVISION_CONFIG_PATH,
+    RevisionConfigError,
+    RevisionRunSpec,
+    RunLevel,
+    ScientificRunMetadata,
+    base_manifest_payload,
+    build_permutation_blocks,
+    generate_permutation_schedule,
+    load_cercor_revision_config,
+    plan_revision_run,
+)
+from rate.revision.eeg_gatekeeper import (
+    EXPECTED_ORDERED_EVENT_IDS_SHA256,
+    atomic_save_npz,
+    build_biosemi64_adjacency,
+    corrected_p_from_null_maxima,
+    fit_full_model_maps,
+    fit_full_t_only,
+    gate_outcome,
+    load_primary_negative_epoch_cube,
+    prepare_self_rate_metadata,
+    run_resumable_null_batches,
+    signed_two_sided_tfce,
+    stationarity_diagnostics,
+    summarize_significant_components,
+    to_lmeeeg_formula,
+    validate_primary_epoch_inputs,
+    write_json,
+)
+from rate.revision.epochs import load_and_validate_canonical_metadata, numeric_array_hash
+from rate.revision.paths import RevisionOutputGuard, atomic_write_bytes
+from rate.revision.permutation import (
+    SCHEDULE_ALGORITHM,
+    fit_reduced_model_state,
+    load_schedule_bundle,
+    reconstruct_permuted_response,
+    save_schedule_bundle,
+)
+from rate.revision.provenance import (
+    identify_input,
+    utc_now,
+    validate_manifest_payload,
+)
+
+LOGGER = logging.getLogger(__name__)
+REQUIRES_CONFIG = False
+
+METADATA_RUN_ID = (
+    "canonical-metadata__primary-no-epoch-correction__common-case__"
+    "predictor-metadata-only__development__cfg-d7082225dc85__run-411971317192"
+)
+EPOCH_RUN_ID = (
+    "epoch-extraction__primary-no-epoch-correction__common-case__"
+    "result-independent-epochs__development__cfg-d7082225dc85__run-fce7535c0e34"
+)
+OUTPUT_NAMES = (
+    "self_rate_permutation_schedule.npz",
+    "self_rate_permutation_schedule_metadata.json",
+    "self_rate_compatibility_proof.json",
+    "self_rate_adjacency_audit.json",
+    "self_rate_permutation_checkpoint.npz",
+    "self_rate_stationarity_diagnostics.json",
+    "self_rate_sensor_time_maps.npz",
+    "self_rate_gatekeeper_summary.json",
+)
+
+
+def add_subparser(subparsers) -> ArgumentParser:
+    parser = subparsers.add_parser(
+        "cercor-run-self-rate-eeg",
+        help="Plan, start, or resume the protected intermediate self-rate EEG gatekeeper.",
+    )
+    parser.add_argument("--config", default=str(DEFAULT_REVISION_CONFIG_PATH))
+    parser.add_argument("--canonical-metadata")
+    parser.add_argument("--epoch-index")
+    parser.add_argument("--epoch-validation")
+    parser.add_argument(
+        "--level", choices=[level.value for level in RunLevel], default="intermediate"
+    )
+    parser.add_argument("--batch-size", type=int, default=5)
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--execute-study",
+        action="store_true",
+        help="Explicitly authorize loading study EEG and fitting the frozen model.",
+    )
+    return parser
+
+
+def register_subparser(subparsers) -> ArgumentParser:
+    return add_subparser(subparsers)
+
+
+def _default_paths(revision_root: Path) -> tuple[Path, Path, Path, Path]:
+    development = revision_root / "development_only"
+    canonical = development / METADATA_RUN_ID / "outputs" / f"{METADATA_RUN_ID}__canonical_metadata.parquet"
+    epoch_root = development / EPOCH_RUN_ID
+    epoch_index = epoch_root / "outputs" / f"{EPOCH_RUN_ID}__ordered_epoch_index.parquet"
+    validation = epoch_root / "outputs" / f"{EPOCH_RUN_ID}__transformation_validation.json"
+    producer_manifest = epoch_root / "manifests" / f"{EPOCH_RUN_ID}__run_provenance_manifest.json"
+    return canonical, epoch_index, validation, producer_manifest
+
+
+def _output_mapping(paths: tuple[Path, ...]) -> dict[str, Path]:
+    return dict(zip(OUTPUT_NAMES, paths, strict=True))
+
+
+def _write_manifest(path: Path, payload: Mapping[str, Any]) -> None:
+    validate_manifest_payload(payload)
+    atomic_write_bytes(
+        path, (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    )
+
+
+def _finish_manifest(
+    path: Path,
+    payload: dict[str, Any],
+    *,
+    outputs: tuple[Path, ...],
+    started: float,
+    success: bool,
+    error: BaseException | None = None,
+) -> None:
+    payload["lifecycle"] = {
+        "status": "success" if success else "interrupted" if isinstance(error, KeyboardInterrupt) else "failure",
+        "complete": bool(success),
+        "started_at_utc": payload["lifecycle"]["started_at_utc"],
+        "completed_at_utc": utc_now(),
+    }
+    payload["runtime_seconds"] = max(0.0, time.monotonic() - started)
+    payload["outputs"] = [
+        identify_input(output, force_hash=True).as_dict()
+        for output in outputs
+        if output.exists()
+    ]
+    if error is not None:
+        payload["warnings"].append(f"{type(error).__name__}: {error}")
+    _write_manifest(path, payload)
+
+
+def _load_or_create_manifest(
+    *,
+    args: Namespace,
+    plan,
+    scientific: ScientificRunMetadata,
+) -> tuple[dict[str, Any], float]:
+    started = time.monotonic()
+    if args.resume:
+        if not plan.manifest_path.exists():
+            raise RevisionConfigError("--resume requested but no run manifest exists.")
+        payload = json.loads(plan.manifest_path.read_text(encoding="utf-8"))
+        if payload["configuration"]["sha256"] != plan.config.config_hash:
+            raise RevisionConfigError("Resume manifest configuration hash changed.")
+        if payload["run_identity"] != plan.run_identity or payload["lifecycle"]["complete"]:
+            raise RevisionConfigError("Resume manifest identity is invalid or already complete.")
+        if payload["git"]["commit_hash"] != plan.git_state.commit_hash:
+            raise RevisionConfigError("Resume requires the original implementation commit.")
+        payload["lifecycle"]["status"] = "running"
+        payload["lifecycle"]["completed_at_utc"] = None
+        payload["warnings"].append("Deterministic run resumed from atomic checkpoint.")
+        _write_manifest(plan.manifest_path, payload)
+        return payload, started
+    payload = base_manifest_payload(
+        config=plan.config,
+        run_spec=plan.spec,
+        run_identity=plan.run_identity,
+        git_state=plan.git_state,
+        input_identities=plan.input_identities,
+        planned_outputs=plan.output_paths,
+        command="rate cercor-run-self-rate-eeg",
+        arguments=[
+            "--config", str(args.config), "--level", args.level,
+            "--batch-size", str(args.batch_size), "--execute-study",
+        ],
+        working_directory=Path.cwd(),
+        scientific=scientific,
+        validation_checks=plan.validation_checks,
+        validation_failures=plan.failures,
+        warnings=[
+            *plan.warnings,
+            "Intermediate 1,000-permutation result is provisional and not manuscript-final.",
+            "Stationarity diagnostics are warnings only and do not change the frozen model.",
+        ],
+    )
+    _write_manifest(plan.manifest_path, payload)
+    return payload, started
+
+
+def _resume_plan(config, spec, repository_root: Path, input_paths: list[Path]):
+    """Rebuild the deterministic plan while allowing only same-run existing paths."""
+    from rate.revision.identity import build_run_identity
+    from rate.revision.planning import RevisionRunPlan
+    from rate.revision.provenance import capture_git_state
+
+    state = capture_git_state(repository_root)
+    run_identity = build_run_identity(config, spec)
+    guard = RevisionOutputGuard.from_config(config)
+    outputs = tuple(
+        guard.resolve_run_output(
+            run_identity=run_identity,
+            level=spec.permutation_level,
+            logical_name=name,
+            must_not_exist=False,
+        )
+        for name in OUTPUT_NAMES
+    )
+    manifest = guard.manifest_path(
+        run_identity=run_identity, level=spec.permutation_level, must_not_exist=False
+    )
+    identities = tuple(identify_input(path) for path in input_paths)
+    failures = tuple(
+        [f"Missing input paths: {[item.canonical_path for item in identities if not item.exists]}"]
+        if any(not item.exists for item in identities)
+        else []
+    )
+    return RevisionRunPlan(
+        config=config,
+        spec=spec,
+        run_identity=run_identity,
+        git_state=state,
+        input_identities=identities,
+        output_paths=outputs,
+        manifest_path=manifest,
+        validation_checks=("deterministic_resume_identity", "protected_existing_run_paths", "input_identities_resolved"),
+        warnings=(),
+        failures=failures,
+    )
+
+
+def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
+    del config
+    plan = None
+    manifest_payload: dict[str, Any] | None = None
+    manifest_started = time.monotonic()
+    try:
+        revision_config = load_cercor_revision_config(Path(args.config))
+        if args.dry_run and args.execute_study:
+            raise RevisionConfigError(
+                "--dry-run and --execute-study are mutually exclusive."
+            )
+        level = RunLevel(args.level)
+        if level is not RunLevel.INTERMEDIATE:
+            raise RevisionConfigError("Step 7 permits only the intermediate level.")
+        revision_root = Path(revision_config.revision["paths"]["revised_output_root"])
+        default_canonical, default_index, default_validation, producer_manifest = _default_paths(revision_root)
+        canonical_path = Path(args.canonical_metadata) if args.canonical_metadata else default_canonical
+        epoch_index_path = Path(args.epoch_index) if args.epoch_index else default_index
+        validation_path = Path(args.epoch_validation) if args.epoch_validation else default_validation
+        canonical = load_and_validate_canonical_metadata(canonical_path)
+        epoch_index = pd.read_parquet(epoch_index_path)
+        transformation = json.loads(validation_path.read_text(encoding="utf-8"))
+        compatibility = validate_primary_epoch_inputs(
+            canonical=canonical,
+            epoch_index=epoch_index,
+            transformation_validation=transformation,
+        )
+        model_metadata, scaling = prepare_self_rate_metadata(canonical, config=revision_config)
+        channels = tuple(str(value) for value in compatibility["channels"])
+        adjacency = build_biosemi64_adjacency(
+            channels, n_times=int(compatibility["negative_samples"]), config=revision_config
+        )
+        blocks = build_permutation_blocks(
+            model_metadata, expected_event_ids=model_metadata["event_id"].astype(str).tolist()
+        )
+        stage = revision_config.revision["inference"]["permutation_stages"]["intermediate"]
+        n_permutations = int(stage["n_permutations"])
+        seed = int(stage["seeds"]["self_rate"])
+        schedule = generate_permutation_schedule(
+            blocks, n_permutations=n_permutations, seed=seed
+        )
+        input_paths = [
+            revision_config.source_path,
+            canonical_path,
+            epoch_index_path,
+            validation_path,
+            producer_manifest,
+            *(Path(value) for value in dict.fromkeys(epoch_index["epoch_file"].astype(str))),
+        ]
+        spec = RevisionRunSpec(
+            analysis_name="self_rate_eeg_gatekeeper",
+            preprocessing_variant="primary_no_epoch_correction",
+            sample_id="common_case_4747_negative_time_64x128",
+            model_or_contrast_id="self_rate_partial_t_two_sided_tfce",
+            permutation_level=level,
+        )
+        plan = (
+            _resume_plan(revision_config, spec, Path.cwd(), input_paths)
+            if args.resume
+            else plan_revision_run(
+                config=revision_config,
+                spec=spec,
+                repository_root=Path.cwd(),
+                input_paths=input_paths,
+                output_names=OUTPUT_NAMES,
+            )
+        )
+        primary = revision_config.revision["eeg_models"]["self_rate_primary"]
+        full_engine_formula = to_lmeeeg_formula(primary["full_formula"])
+        reduced_engine_formula = to_lmeeeg_formula(primary["reduced_formula"])
+        compatibility = dict(compatibility)
+        compatibility["lmeeeg_formula_adapter"] = {
+            "reason": "installed_lmeeeg_requires_symbolic_response_named_y",
+            "scientific_full_formula": primary["full_formula"],
+            "engine_full_formula": full_engine_formula,
+            "scientific_reduced_formula": primary["reduced_formula"],
+            "engine_reduced_formula": reduced_engine_formula,
+            "only_symbolic_outcome_name_changed": True,
+        }
+        display = plan.as_dict()
+        display["step7_assertions"] = {
+            "study_eeg_loaded": False,
+            "model_fitted": False,
+            "rows": len(model_metadata),
+            "map_shape": primary["map_representation"]["shape"],
+            "full_formula": primary["full_formula"],
+            "reduced_formula": primary["reduced_formula"],
+            "n_permutations": n_permutations,
+            "seed": seed,
+            "schedule_sha256": schedule.schedule_sha256,
+            "adjacency": adjacency.audit,
+            "tfce": revision_config.revision["inference"]["tfce"],
+            "upstream_compatibility": compatibility,
+            "estimated_peak_array_memory_gib": 3.0,
+            "execution_requires_explicit_execute_study": True,
+        }
+        if args.dry_run or not args.execute_study:
+            print(json.dumps(display, indent=2, sort_keys=True))
+            return 0 if plan.qualifies else 1
+        plan.require_safe()
+        if plan.git_state.dirty or plan.git_state.branch != "revision/cercor-major-2026":
+            raise RevisionConfigError("Study EEG execution requires the clean revision branch.")
+        outputs = _output_mapping(plan.output_paths)
+        scientific = ScientificRunMetadata(
+            ordered_event_ids_sha256=EXPECTED_ORDERED_EVENT_IDS_SHA256,
+            total_trials=len(model_metadata),
+            participants=int(model_metadata["subject_id"].nunique()),
+            dyads=int(canonical["dyad_id"].nunique()),
+            model_formula=primary["full_formula"],
+            null_or_reduced_formula=primary["reduced_formula"],
+            fixed_effects=("self_rate", "latency", "duration_s", "time_within_run", "run"),
+            random_effects=("participant_random_intercept_lmeeeg_approximation",),
+            predictor_scaling=scaling,
+            permutation_method=SCHEDULE_ALGORITHM,
+            exchangeability_blocks=("subject_id", "run"),
+            permutation_count=n_permutations,
+            random_seed=seed,
+            sensor_adjacency_identity=str(adjacency.audit["sensor_matrix_sha256"]),
+        )
+        manifest_payload, manifest_started = _load_or_create_manifest(
+            args=args, plan=plan, scientific=scientific
+        )
+        write_json(outputs["self_rate_compatibility_proof.json"], compatibility)
+        write_json(outputs["self_rate_adjacency_audit.json"], adjacency.audit)
+        schedule_path = outputs["self_rate_permutation_schedule.npz"]
+        schedule_metadata_path = outputs["self_rate_permutation_schedule_metadata.json"]
+        if schedule_path.exists() or schedule_metadata_path.exists():
+            if not args.resume or not (schedule_path.exists() and schedule_metadata_path.exists()):
+                raise RevisionConfigError("Incomplete or unapproved existing schedule bundle.")
+            schedule = load_schedule_bundle(
+                schedule_path=schedule_path,
+                metadata_path=schedule_metadata_path,
+                metadata=model_metadata,
+            )
+        else:
+            save_schedule_bundle(
+                schedule, schedule_path=schedule_path, metadata_path=schedule_metadata_path
+            )
+
+        response, times_s, time_hash = load_primary_negative_epoch_cube(
+            epoch_index=epoch_index, expected_channels=channels
+        )
+        reduced = fit_reduced_model_state(
+            response,
+            model_metadata,
+            reduced_formula=reduced_engine_formula,
+            group_column="subject_id",
+        )
+        stationarity = stationarity_diagnostics(
+            reduced.residuals,
+            blocks=blocks.blocks,
+            thresholds=primary["stationarity_diagnostics"]["thresholds"],
+            severe_fraction=float(primary["stationarity_diagnostics"]["severe_warning_fraction"]),
+        )
+        write_json(outputs["self_rate_stationarity_diagnostics.json"], stationarity)
+        observed = fit_full_model_maps(
+            response,
+            model_metadata,
+            formula=full_engine_formula,
+            effect=primary["tested_predictor"],
+        )
+        expected_reduced_columns = tuple(
+            name for name in observed.column_names if name != primary["tested_predictor"]
+        )
+        if reduced.fixed_column_names != expected_reduced_columns:
+            raise RevisionConfigError("Reduced design does not remove only self_rate.")
+        nuisance_indices = [observed.column_names.index(name) for name in expected_reduced_columns]
+        if not np.array_equal(reduced.fixed_design_matrix, observed.design_matrix[:, nuisance_indices]):
+            raise RevisionConfigError("Full and reduced nuisance design rows differ.")
+        tfce_cfg = revision_config.revision["inference"]["tfce"]
+        tfce_parameters = {
+            "start": float(tfce_cfg["start"]),
+            "step": float(tfce_cfg["step"]),
+            "h_power": float(tfce_cfg["height_power"]),
+            "e_power": float(tfce_cfg["extent_power"]),
+        }
+        observed_tfce = signed_two_sided_tfce(
+            observed.t, adjacency=adjacency.combined, parameters=tfce_parameters
+        )
+
+        def statistic_for_row_map(row_map: np.ndarray) -> np.ndarray:
+            permuted = reconstruct_permuted_response(
+                reduced.fitted_values, reduced.residuals, row_map
+            )
+            return fit_full_t_only(
+                permuted,
+                model_metadata,
+                formula=full_engine_formula,
+                effect=primary["tested_predictor"],
+                expected_design=observed.design_matrix,
+                expected_columns=observed.column_names,
+            )
+
+        def tfce_for_statistic(statistic: np.ndarray):
+            return signed_two_sided_tfce(
+                statistic, adjacency=adjacency.combined, parameters=tfce_parameters
+            )
+
+        null_maxima = run_resumable_null_batches(
+            schedule=schedule,
+            statistic_for_row_map=statistic_for_row_map,
+            tfce_for_statistic=tfce_for_statistic,
+            checkpoint_path=outputs["self_rate_permutation_checkpoint.npz"],
+            batch_size=args.batch_size,
+            resume=args.resume,
+        )
+        corrected_p = corrected_p_from_null_maxima(observed_tfce, null_maxima)
+        signed_tfce = observed_tfce.signed_by_observed_t
+        components = summarize_significant_components(
+            t_map=observed.t,
+            tfce_map=signed_tfce,
+            corrected_p=corrected_p,
+            adjacency=adjacency.combined,
+            channel_names=channels,
+            times_s=times_s,
+            alpha=float(tfce_cfg["alpha"]),
+        )
+        minimum_p = float(np.min(corrected_p))
+        atomic_save_npz(
+            outputs["self_rate_sensor_time_maps.npz"],
+            beta_v=observed.beta,
+            standard_error_v=observed.standard_error,
+            partial_t=observed.t,
+            tfce_signed=signed_tfce,
+            corrected_p=corrected_p,
+            channel_names=np.asarray(channels),
+            times_s=times_s,
+        )
+        summary = {
+            "status": "success",
+            "reporting_status": "intermediate_provisional_not_manuscript_final",
+            "configuration_sha256": revision_config.config_hash,
+            "git_commit": plan.git_state.commit_hash,
+            "full_formula": primary["full_formula"],
+            "reduced_formula": primary["reduced_formula"],
+            "rows": len(model_metadata),
+            "channels": len(channels),
+            "negative_time_samples": len(times_s),
+            "time_vector_sha256": time_hash,
+            "map_shape": list(observed.t.shape),
+            "map_axis_order": ["channel", "time"],
+            "map_hashes": {
+                "beta_v": numeric_array_hash(observed.beta),
+                "standard_error_v": numeric_array_hash(observed.standard_error),
+                "partial_t": numeric_array_hash(observed.t),
+                "tfce_signed": numeric_array_hash(signed_tfce),
+                "corrected_p": numeric_array_hash(corrected_p),
+                "null_maxima": numeric_array_hash(null_maxima),
+            },
+            "units": primary["map_representation"],
+            "permutations": {
+                "count": len(null_maxima),
+                "seed": seed,
+                "schedule_sha256": schedule.schedule_sha256,
+                "minimum_possible_p": 1 / (len(null_maxima) + 1),
+                "monte_carlo_formula": tfce_cfg["p_value_formula"],
+            },
+            "tfce": tfce_parameters,
+            "adjacency": adjacency.audit,
+            "minimum_corrected_p": minimum_p,
+            "significant_node_count": int(np.sum(corrected_p <= float(tfce_cfg["alpha"]))),
+            "components": components,
+            "gate_outcome": gate_outcome(minimum_p),
+            "observed_fit_diagnostics": observed.diagnostics,
+            "reduced_fit_diagnostics": reduced.diagnostics,
+            "stationarity": stationarity,
+            "scaling": scaling,
+        }
+        write_json(outputs["self_rate_gatekeeper_summary.json"], summary)
+        _finish_manifest(
+            plan.manifest_path,
+            manifest_payload,
+            outputs=plan.output_paths,
+            started=manifest_started,
+            success=True,
+        )
+    except (OSError, ValueError, RuntimeError, RevisionConfigError, KeyboardInterrupt) as exc:
+        if manifest_payload is not None and plan is not None:
+            _finish_manifest(
+                plan.manifest_path,
+                manifest_payload,
+                outputs=plan.output_paths,
+                started=manifest_started,
+                success=False,
+                error=exc,
+            )
+        LOGGER.error("%s", exc)
+        return 130 if isinstance(exc, KeyboardInterrupt) else 1
+
+    print(
+        json.dumps(
+            {
+                "status": "success",
+                "run_identity": plan.run_identity,
+                "manifest": str(plan.manifest_path),
+                "summary": str(_output_mapping(plan.output_paths)["self_rate_gatekeeper_summary.json"]),
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
+    return 0

@@ -212,3 +212,30 @@ Execution is synthetic-only and restricted to the protected development namespac
 It uses the frozen 25-permutation count and seed, serializes the explicit schedule and
 participant-run block table, exercises actual reduced and full mixed-model fits, and
 records logical and file hashes in provenance. It never accepts a study-data path.
+
+## Intermediate self-rate EEG gatekeeper
+
+Step 7 is exposed only as the frozen 1,000-permutation intermediate self-rate model.
+Its dry-run verifies the Step 3/4 row, epoch, channel, and time hashes; maps MNE's
+packaged `biosemi64` graph; constructs the complete deterministic schedule; resolves
+protected outputs; and prints the exact formulas without loading EEG samples or
+fitting a model:
+
+```bash
+MNE_DONTWRITE_HOME=true MPLCONFIGDIR=/tmp/cercor_mpl NUMBA_DISABLE_JIT=1 \
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 PYTHONPATH=src \
+.venv/bin/python -m rate.cli.main cercor-run-self-rate-eeg \
+  --config config/cercor_revision_2026.yaml \
+  --level intermediate --batch-size 5 --dry-run
+```
+
+After a clean-branch and resource-safety audit, replace `--dry-run` with
+`--execute-study`. The runner
+loads only the primary no-epoch-correction files, fits the exact full and reduced
+participant-random-intercept models, calculates separate positive/negative TFCE,
+and stores channel-by-time beta, SE, partial-t, signed-TFCE, and corrected-p maps.
+Each completed batch atomically records its null maxima; it never retains all
+permutation maps. Resume an interrupted run with the identical command plus
+`--execute-study --resume`. Resume verifies the configuration, schedule,
+run identity, implementation commit, and completed-prefix mask before continuing.

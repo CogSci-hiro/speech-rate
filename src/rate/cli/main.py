@@ -21,6 +21,7 @@ _COMMANDS = {
     "cercor-build-epochs": "rate.cli.commands.cercor_build_epochs",
     "cercor-validate-permutations": "rate.cli.commands.cercor_validate_permutations",
     "cercor-run-behavioural": "rate.cli.commands.cercor_run_behavioural",
+    "cercor-run-self-rate-eeg": "rate.cli.commands.cercor_run_self_rate_eeg",
     "dataset-index": "rate.cli.commands.dataset_index",
     "build-events": "rate.cli.commands.build_events",
     "preprocess-subject": "rate.cli.commands.preprocess_subject",

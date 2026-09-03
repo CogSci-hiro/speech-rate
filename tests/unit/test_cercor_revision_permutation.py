@@ -207,7 +207,7 @@ def test_maxstat_tail_and_plus_one_p_values_match_explicit_reference() -> None:
 def test_tfce_transform_and_maximum_p_values_match_explicit_reference() -> None:
     observed_raw = np.array([[0.4, 1.1, -0.7], [0.2, 0.8, -1.2]])
     null_raw = np.stack([observed_raw * 0.5, -observed_raw * 0.75])
-    threshold = {"start": 0.0, "step": 0.2}
+    threshold = {"start": 0.0, "step": 0.2, "h_power": 2.0, "e_power": 0.5}
     observed_tfce = corrected_statistic_map(
         observed_raw, correction="tfce", tail=0, threshold=threshold
     )
@@ -233,6 +233,13 @@ def test_tfce_transform_and_maximum_p_values_match_explicit_reference() -> None:
 
     np.testing.assert_array_equal(null_max, explicit_max)
     np.testing.assert_array_equal(corrected, explicit_p)
+
+
+def test_tfce_refuses_silent_parameter_defaults() -> None:
+    with pytest.raises(RevisionConfigError, match="supplied explicitly"):
+        corrected_statistic_map(
+            np.asarray([[1.0]]), correction="tfce", tail=1, threshold=None
+        )
 
 
 def test_schedule_serialization_roundtrip_and_hashes(tmp_path: Path) -> None:

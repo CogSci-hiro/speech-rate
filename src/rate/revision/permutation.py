@@ -482,6 +482,8 @@ def _fit_lmeeeg_response(
     *,
     formula: str,
     group_column: str,
+    store_fitted_random_effects: bool = True,
+    store_marginal_eeg: bool = True,
 ):
     from lmeeeg import fit_lmm_mass_univariate
     from lmeeeg.api.fit import FitConfig
@@ -504,9 +506,11 @@ def _fit_lmeeeg_response(
             fit_intercept=True,
             config=FitConfig(
                 show_progress=False,
-                store_fitted_random_effects=True,
-                store_marginal_eeg=True,
+                store_fitted_random_effects=store_fitted_random_effects,
+                store_marginal_eeg=store_marginal_eeg,
                 output_dtype=np.float64,
+                spatial_chunk_size=8,
+                time_chunk_size=32,
             ),
         )
     except Exception as exc:
@@ -531,7 +535,12 @@ def fit_reduced_model_state(
 ) -> ReducedModelState:
     """Fit the actual reduced lmeeeg model and obtain conditional residuals."""
     result = _fit_lmeeeg_response(
-        response, metadata, formula=reduced_formula, group_column=group_column
+        response,
+        metadata,
+        formula=reduced_formula,
+        group_column=group_column,
+        store_fitted_random_effects=True,
+        store_marginal_eeg=False,
     )
     design = np.asarray(result.design_spec.fixed_design_matrix, dtype=float)
     rank = int(np.linalg.matrix_rank(design))
@@ -590,7 +599,12 @@ def _fit_full_t_statistic(
     group_column: str,
 ) -> tuple[np.ndarray, int, Mapping[str, Any], tuple[str, ...], np.ndarray]:
     result = _fit_lmeeeg_response(
-        response, metadata, formula=full_formula, group_column=group_column
+        response,
+        metadata,
+        formula=full_formula,
+        group_column=group_column,
+        store_fitted_random_effects=False,
+        store_marginal_eeg=True,
     )
     design = np.asarray(result.design_spec.fixed_design_matrix, dtype=float)
     rank = int(np.linalg.matrix_rank(design))
@@ -645,11 +659,15 @@ def _tfce_transform(
             n_times=n_times,
         )
         flattened = True
-    tfce_threshold = (
-        {"start": 0.0, "step": 0.2}
-        if threshold is None
-        else {str(key): float(value) for key, value in threshold.items()}
-    )
+    if threshold is None:
+        raise RevisionConfigError(
+            "TFCE parameters must be supplied explicitly by the revision configuration."
+        )
+    if set(threshold) != {"start", "step", "h_power", "e_power"}:
+        raise RevisionConfigError(
+            "TFCE requires explicit start, step, h_power, and e_power values."
+        )
+    tfce_threshold = {str(key): float(value) for key, value in threshold.items()}
     sample = values.T.ravel() if flattened else values.T
     _, transformed = _find_clusters(
         sample,
@@ -1067,7 +1085,7 @@ def run_synthetic_backend_validation(
         schedule=schedule,
         correction="tfce",
         tail=0,
-        threshold={"start": 0.0, "step": 0.2},
+        threshold={"start": 0.0, "step": 0.2, "h_power": 2.0, "e_power": 0.5},
         adjacency=None,
     )
     first_map = schedule.row_maps[0]
