@@ -223,6 +223,12 @@ cercor_revision_2026:
       prohibit_significance_contingent_changes: true
 
   behavioural:
+    inference_controls_amendment:
+      date: "2026-09-03"
+      timing: "before_scientific_execution"
+      purpose: "resolve_behavioural_implementation_omissions"
+      result_informed: false
+      standalone_adjacent_and_lag2_comparisons: "withdrawn_because_they_conflicted_with_the_frozen_joint_specificity_model"
     common_case_observations: 4747
     centering:
       participant_mean: "trial_weighted_mean_other_rate_within_responding_participant"
@@ -237,6 +243,32 @@ cercor_revision_2026:
       focal_test: "other_rate_within"
       reduced_model: "primary_formula_without_other_rate_within_fixed_effect"
       random_slope_intercept_correlation: false
+    optimiser:
+      primary:
+        name: "bobyqa"
+        maxfun: 200000
+        derivatives_enabled: true
+      retry_after_primary_convergence_failure:
+        name: "nloptwrap"
+        maxeval: 200000
+      retain_primary_if_both_converge: true
+      agreement:
+        absolute_log_likelihood_tolerance: 0.0001
+        focal_coefficient_tolerance: "1e-4 * (1 + abs(primary_focal_coefficient))"
+        material_disagreement_action: "stop_without_selecting_more_favourable_result"
+      random_effect_simplification_allowed_only_after: "both_optimisers_fail_or_model_remains_singular"
+    convergence:
+      optimizer_code: 0
+      no_lme4_convergence_warning: true
+      require_finite_estimates_and_likelihood: true
+      maximum_absolute_scaled_gradient: 0.002
+      require_finite_positive_definite_hessian: true
+      minimum_to_maximum_hessian_eigenvalue_ratio: 0.000001
+      record_all_raw_diagnostics: true
+    singularity:
+      method: "lme4::isSingular"
+      tolerance: 0.0001
+      action: "follow_only_frozen_random_effect_simplification_sequence"
     duration_adjusted_sensitivity:
       label: "submitted_duration_adjusted_specification"
       include_self_ipu_duration: true
@@ -254,6 +286,41 @@ cercor_revision_2026:
       incremental_marginal_r2: "full_minus_reduced_same_rows_and_random_structure"
       standardised_effect: "refit_with_outcome_and_focal_predictor_pooled_z_scores_on_same_rows"
       diagnostics: ["optimizer_convergence", "gradient", "hessian", "singularity", "random_effect_variances"]
+      confirmatory_inference:
+        method: "maximum_likelihood_likelihood_ratio_test"
+        identical_rows_nuisance_and_random_effects: true
+        reduced_model_change: "remove_only_tested_fixed_effect_and_retain_corresponding_random_slope"
+        report: ["likelihood_ratio_chi_square", "df_1", "p_value"]
+        decision_gate_source: true
+      coefficient_table_inference:
+        method: "lmerTest_Satterthwaite"
+        role: "supporting_coefficient_level_inference_not_confirmatory_test"
+      diagnostics_detail:
+        warning_only_no_observation_deletion_or_unplanned_model_selection: true
+        record:
+          - "residual_versus_fitted_summaries"
+          - "standardized_residuals"
+          - "qq_data"
+          - "residual_skewness"
+          - "residual_excess_kurtosis"
+          - "design_condition_number"
+          - "vif_or_gvif"
+          - "participant_cooks_distances"
+          - "participant_dfbetas"
+          - "leave_one_participant_out_focal_coefficients"
+        thresholds:
+          absolute_standardized_residual: 5.0
+          proportion_absolute_standardized_residual_above_3: 0.01
+          absolute_skewness: 1.0
+          excess_kurtosis: 3.0
+          condition_number_warning: 30.0
+          condition_number_severe: 100.0
+          vif_warning: 5.0
+          vif_severe: 10.0
+          participant_cooks_distance: "4 / 30"
+          absolute_participant_dfbeta: "2 / sqrt(30)"
+          leave_one_participant_out_sign_reversal: true
+          leave_one_participant_out_relative_coefficient_change: 0.5
     random_effect_simplification_sequence:
       - "uncorrelated_participant_intercept_and_within_slope_plus_dyad_intercept"
       - "participant_intercept_plus_dyad_intercept"
@@ -280,6 +347,9 @@ cercor_revision_2026:
       predictor_name: "other_rate_lag2"
       missing_lag2_action: "exclude_from_local_specificity_control_only_and_report_event_ids_and_attrition"
       centering: "same_within_between_rules_as_immediate_other_rate"
+      standalone_adjacent_or_lag2_models: false
+      joint_formula: "self_rate ~ other_rate_within + other_rate_between + other_rate_lag2_within + other_rate_lag2_between + latency + time_within_run + run + (1 | subject_id) + (0 + other_rate_within | subject_id) + (1 | dyad_id)"
+      comparison_sample_observations: 4642
       full_model_contains:
         - "other_rate_within"
         - "other_rate_between"
@@ -289,6 +359,7 @@ cercor_revision_2026:
         - "time_within_run"
         - "numeric_run"
       focal_test: "immediate_other_rate_within_beyond_lag2"
+      incremental_marginal_r2: "joint_full_minus_joint_reduced_without_immediate_other_rate_within_fixed_effect_same_rows_and_random_structure"
 
   eeg_models:
     common_case_observations: 4747

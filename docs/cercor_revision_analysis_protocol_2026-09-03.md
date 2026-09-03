@@ -125,6 +125,52 @@ The companion configuration assigns a fixed contrast-specific seed within each n
 
 ## 5. Behavioural convergence model
 
+### Behavioural inference-controls amendment — 2026-09-03
+
+This controlled amendment was made before any behavioural study-model execution or
+inspection of revised scientific results. It resolves implementation omissions in
+the frozen behavioural specification and was not informed by results. The previously
+requested standalone adjacent-rate and lag-2 comparisons are withdrawn because they
+conflicted with the already frozen joint local-specificity model. Only the 4,747-row
+primary adjacent-rate model and the 4,642-row joint specificity model defined below
+may be fitted.
+
+Fit each model first with `bobyqa`, `maxfun = 200000`, and derivatives enabled. If
+that primary fit fails the convergence requirements below, retry with `nloptwrap`
+and `maxeval = 200000`. If both optimizers converge, retain `bobyqa` unless the
+absolute log-likelihood difference exceeds `1e-4` or a focal coefficient differs by
+more than `1e-4 * (1 + abs(coefficient))`. Material disagreement requires stopping;
+the more favourable result must not be selected. Apply the frozen random-effect
+simplification sequence only after both optimizers fail or the model remains
+singular.
+
+A fit is accepted only when its optimizer convergence code is zero, no lme4
+convergence warning remains, all estimates and its likelihood are finite, its
+maximum absolute scaled gradient is at most `0.002`, its Hessian is finite and
+positive definite, and the ratio of the minimum to maximum Hessian eigenvalue is at
+least `1e-6`. Record the raw optimizer, gradient, Hessian, eigenvalue, and likelihood
+diagnostics. Assess singularity using `lme4::isSingular(model, tol = 1e-4)` and
+follow only the frozen simplification sequence when singular.
+
+The confirmatory inference remains the maximum-likelihood likelihood-ratio test on
+identical rows with identical nuisance effects and random-effects structure. The
+reduced model removes only the tested fixed effect and retains its corresponding
+random slope. Report likelihood-ratio chi-square, one degree of freedom, and its
+p-value; this is the decision-gate result. Complete coefficient tables use
+`lmerTest` Satterthwaite denominator degrees of freedom and p-values and are labelled
+as supporting coefficient-level inference, not the confirmatory test. Profile-
+likelihood intervals and the frozen parametric-bootstrap fallback remain unchanged.
+
+Diagnostics are warnings only and cannot trigger observation deletion or unplanned
+model selection. Store residual-versus-fitted summaries, standardized residuals,
+Q-Q data, residual skewness and excess kurtosis, design condition number, VIF/GVIF,
+participant Cook's distances and DFBETAs, and leave-one-participant-out focal
+coefficients. Flag any absolute standardized residual above 5, more than 1% above 3,
+absolute skewness above 1, excess kurtosis above 3, condition number above 30
+(severe above 100), VIF above 5 (severe above 10), Cook's distance above `4/30`,
+absolute DFBETA above `2/sqrt(30)`, and any leave-one-participant-out sign reversal
+or focal-coefficient change above 50%. Influential observations are never removed.
+
 The primary behavioural model uses the 4,747 common-case observations. For responding participant `i`, calculate their trial-weighted mean partner rate across these observations, `mean_other_i`. Define the grand mean as the unweighted mean of the 30 participant-specific means. Then define:
 
 ```text
@@ -164,6 +210,21 @@ For each response event, locate its selected adjacent partner IPU. Within the sa
 The candidate must end strictly before self onset. If the sequence predecessor does not satisfy `lag2_partner_offset < self_onset`, `other_rate_lag2` is unavailable for that trial and the violation is recorded rather than silently accepted. Availability, missingness, and predecessor-timing violations are reported overall and by selected-event latency class. A predictor-only audit compares the identifiers selected by the earlier and amended algorithms without fitting a model or inspecting an outcome association.
 
 This control uses only common-case rows with a defined `other_rate_lag2`; its event IDs and attrition are recorded before outcome fitting. Construct within- and between-participant components for `other_rate_lag2` using the same centering rules as above. The full specificity model contains immediate `other_rate_within` and `other_rate_between`, lag-2 within and between terms, the same nuisance covariates, and the maximally supported prespecified random structure. Test the immediate `other_rate_within` term against an otherwise identical reduced model. This tests whether immediate local partner rate explains self rate beyond a non-adjacent completed partner IPU.
+
+The joint model is fitted to the 4,642 lag-2-complete rows as:
+
+```text
+self_rate ~ other_rate_within + other_rate_between
+          + other_rate_lag2_within + other_rate_lag2_between
+          + latency + time_within_run + run
+          + (1 | subject_id) + (0 + other_rate_within | subject_id)
+          + (1 | dyad_id)
+```
+
+No standalone adjacent-rate or lag-2 model is permitted. Report incremental
+Nakagawa marginal R2 for the primary adjacent within-speaker term and for that same
+term conditional on lag-2 in the joint model, each using full minus reduced models
+with identical rows and random-effects structure.
 
 ## 6. EEG model specification
 

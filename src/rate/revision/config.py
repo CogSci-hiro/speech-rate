@@ -19,10 +19,10 @@ DEFAULT_REVISION_CONFIG_PATH = Path("config/cercor_revision_2026.yaml")
 # are intentionally excluded: semantic constraints below provide useful errors,
 # while this fingerprint catches missing, unknown, and mistyped fields everywhere.
 FROZEN_STRUCTURE_SHA256 = (
-    "dd2b862e0857c6de8075772d0f4471f01bc0f0c5d61cf4fd0b241d8e99650830"
+    "b8f240576c22d92bd2a3d636f75276af98ad364a5e74a6bd5f5304a2211c26e0"
 )
 FROZEN_SCIENTIFIC_SETTINGS_SHA256 = (
-    "4473a897113edb2bc88faa325bf09cc61213cd0f9af7d79a48589b14648970a6"
+    "d9ac74f243072226fe26821d12f7fcbfa383cebe4e45ed535d61d8394c59ec65"
 )
 
 FROZEN_VARIANTS = {
@@ -263,6 +263,7 @@ def _validate_scientific_invariants(revision: Mapping[str, Any]) -> None:
     _validate_permutations(revision)
     _validate_direct_contrast(revision)
     _validate_local_specificity(revision)
+    _validate_behavioural_inference_controls(revision)
     frozen_hash = scientific_settings_hash(revision)
     if frozen_hash != FROZEN_SCIENTIFIC_SETTINGS_SHA256:
         raise RevisionConfigError(
@@ -485,3 +486,91 @@ def _validate_local_specificity(revision: Mapping[str, Any]) -> None:
     }
     for path, value in expected.items():
         _require_equal(revision, path, value)
+
+
+def _validate_behavioural_inference_controls(revision: Mapping[str, Any]) -> None:
+    """Reject any drift from the prospective Step 6 inference amendment."""
+    expected = {
+        "behavioural.inference_controls_amendment.date": "2026-09-03",
+        "behavioural.inference_controls_amendment.timing": "before_scientific_execution",
+        "behavioural.inference_controls_amendment.result_informed": False,
+        "behavioural.inference_controls_amendment.standalone_adjacent_and_lag2_comparisons": "withdrawn_because_they_conflicted_with_the_frozen_joint_specificity_model",
+        "behavioural.optimiser.primary.name": "bobyqa",
+        "behavioural.optimiser.primary.maxfun": 200000,
+        "behavioural.optimiser.primary.derivatives_enabled": True,
+        "behavioural.optimiser.retry_after_primary_convergence_failure.name": "nloptwrap",
+        "behavioural.optimiser.retry_after_primary_convergence_failure.maxeval": 200000,
+        "behavioural.optimiser.retain_primary_if_both_converge": True,
+        "behavioural.optimiser.agreement.absolute_log_likelihood_tolerance": 0.0001,
+        "behavioural.optimiser.agreement.focal_coefficient_tolerance": "1e-4 * (1 + abs(primary_focal_coefficient))",
+        "behavioural.optimiser.agreement.material_disagreement_action": "stop_without_selecting_more_favourable_result",
+        "behavioural.optimiser.random_effect_simplification_allowed_only_after": "both_optimisers_fail_or_model_remains_singular",
+        "behavioural.convergence.optimizer_code": 0,
+        "behavioural.convergence.no_lme4_convergence_warning": True,
+        "behavioural.convergence.require_finite_estimates_and_likelihood": True,
+        "behavioural.convergence.maximum_absolute_scaled_gradient": 0.002,
+        "behavioural.convergence.require_finite_positive_definite_hessian": True,
+        "behavioural.convergence.minimum_to_maximum_hessian_eigenvalue_ratio": 0.000001,
+        "behavioural.convergence.record_all_raw_diagnostics": True,
+        "behavioural.singularity.method": "lme4::isSingular",
+        "behavioural.singularity.tolerance": 0.0001,
+        "behavioural.reporting.confirmatory_inference.method": "maximum_likelihood_likelihood_ratio_test",
+        "behavioural.reporting.confirmatory_inference.identical_rows_nuisance_and_random_effects": True,
+        "behavioural.reporting.confirmatory_inference.reduced_model_change": "remove_only_tested_fixed_effect_and_retain_corresponding_random_slope",
+        "behavioural.reporting.confirmatory_inference.report": [
+            "likelihood_ratio_chi_square",
+            "df_1",
+            "p_value",
+        ],
+        "behavioural.reporting.confirmatory_inference.decision_gate_source": True,
+        "behavioural.reporting.coefficient_table_inference.method": "lmerTest_Satterthwaite",
+        "behavioural.reporting.diagnostics_detail.warning_only_no_observation_deletion_or_unplanned_model_selection": True,
+        "behavioural.local_specificity.standalone_adjacent_or_lag2_models": False,
+        "behavioural.local_specificity.comparison_sample_observations": 4642,
+        "behavioural.local_specificity.joint_formula": "self_rate ~ other_rate_within + other_rate_between + other_rate_lag2_within + other_rate_lag2_between + latency + time_within_run + run + (1 | subject_id) + (0 + other_rate_within | subject_id) + (1 | dyad_id)",
+        "behavioural.local_specificity.incremental_marginal_r2": "joint_full_minus_joint_reduced_without_immediate_other_rate_within_fixed_effect_same_rows_and_random_structure",
+    }
+    for path, value in expected.items():
+        _require_equal(revision, path, value)
+
+    expected_diagnostics = {
+        "residual_versus_fitted_summaries",
+        "standardized_residuals",
+        "qq_data",
+        "residual_skewness",
+        "residual_excess_kurtosis",
+        "design_condition_number",
+        "vif_or_gvif",
+        "participant_cooks_distances",
+        "participant_dfbetas",
+        "leave_one_participant_out_focal_coefficients",
+    }
+    actual_diagnostics = set(
+        _value(revision, "behavioural.reporting.diagnostics_detail.record")
+    )
+    if actual_diagnostics != expected_diagnostics:
+        raise RevisionConfigError(
+            "Behavioural diagnostic outputs differ from the prospective amendment."
+        )
+
+    expected_thresholds = {
+        "absolute_standardized_residual": 5.0,
+        "proportion_absolute_standardized_residual_above_3": 0.01,
+        "absolute_skewness": 1.0,
+        "excess_kurtosis": 3.0,
+        "condition_number_warning": 30.0,
+        "condition_number_severe": 100.0,
+        "vif_warning": 5.0,
+        "vif_severe": 10.0,
+        "participant_cooks_distance": "4 / 30",
+        "absolute_participant_dfbeta": "2 / sqrt(30)",
+        "leave_one_participant_out_sign_reversal": True,
+        "leave_one_participant_out_relative_coefficient_change": 0.5,
+    }
+    thresholds = _value(
+        revision, "behavioural.reporting.diagnostics_detail.thresholds"
+    )
+    if thresholds != expected_thresholds:
+        raise RevisionConfigError(
+            "Behavioural diagnostic thresholds differ from the prospective amendment."
+        )

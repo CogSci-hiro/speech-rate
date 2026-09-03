@@ -133,6 +133,41 @@ def test_loads_frozen_revision_configuration() -> None:
         == 5000
     )
     assert len(config.config_hash) == 64
+    behavioural = config.revision["behavioural"]
+    assert behavioural["optimiser"]["primary"] == {
+        "name": "bobyqa",
+        "maxfun": 200000,
+        "derivatives_enabled": True,
+    }
+    assert behavioural["singularity"] == {
+        "method": "lme4::isSingular",
+        "tolerance": 0.0001,
+        "action": "follow_only_frozen_random_effect_simplification_sequence",
+    }
+    assert (
+        behavioural["local_specificity"]["standalone_adjacent_or_lag2_models"]
+        is False
+    )
+
+
+def test_behavioural_inference_controls_cannot_drift(tmp_path: Path) -> None:
+    def mutate(payload: dict) -> None:
+        behavioural = payload["cercor_revision_2026"]["behavioural"]
+        behavioural["convergence"]["maximum_absolute_scaled_gradient"] = 0.01
+
+    with pytest.raises(RevisionConfigError, match="maximum_absolute_scaled_gradient"):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
+
+
+def test_standalone_lag2_model_cannot_be_enabled(tmp_path: Path) -> None:
+    def mutate(payload: dict) -> None:
+        local = payload["cercor_revision_2026"]["behavioural"][
+            "local_specificity"
+        ]
+        local["standalone_adjacent_or_lag2_models"] = True
+
+    with pytest.raises(RevisionConfigError, match="standalone_adjacent_or_lag2_models"):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
 
 
 def test_lag2_timing_safeguard_cannot_be_disabled(tmp_path: Path) -> None:
