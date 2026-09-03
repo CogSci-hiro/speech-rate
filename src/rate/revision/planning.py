@@ -67,6 +67,7 @@ def plan_revision_run(
     input_paths: Sequence[Path | str],
     output_names: Sequence[str],
     git_state: GitState | None = None,
+    require_permutation_backend: bool = True,
 ) -> RevisionRunPlan:
     """Plan paths and provenance without creating any output."""
     checks = [
@@ -118,13 +119,14 @@ def plan_revision_run(
         else:
             warnings.append(message)
 
-    backend_status = str(config.revision["inference"]["implementation_status"])
-    if backend_status != "verified_ready":
-        message = f"Constrained permutation backend status is {backend_status!r}."
-        if spec.permutation_level is RunLevel.DEFINITIVE:
-            failures.append(message)
-        else:
-            warnings.append(message)
+    if require_permutation_backend:
+        backend_status = str(config.revision["inference"]["implementation_status"])
+        if backend_status != "verified_ready":
+            message = f"Constrained permutation backend status is {backend_status!r}."
+            if spec.permutation_level is RunLevel.DEFINITIVE:
+                failures.append(message)
+            else:
+                warnings.append(message)
 
     return RevisionRunPlan(
         config=config,

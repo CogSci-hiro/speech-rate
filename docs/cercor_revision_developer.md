@@ -101,6 +101,33 @@ A definitive session refuses to start unless the worktree is clean, the branch i
 
 Large inputs up to 512 MiB are SHA-256 hashed automatically, as are critical text/tabular/configuration formats regardless of size. Larger binary EEG inputs use an explicitly labelled `metadata_only` identity containing canonical path, size, and nanosecond modification time. Call `identify_input(path, force_hash=True)` when a streaming cryptographic hash is required for a large input.
 
+## Behavioural gatekeeper
+
+Step 6 is implemented by a protected, sequential mixed-model runner. Its default
+invocation is a read-only plan that validates the canonical table hashes, reconstructs
+the lag-2 within/between columns, proves compatibility between the metadata producer
+and current configuration, and resolves every protected output without fitting a
+model:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m rate.cli.main cercor-run-behavioural
+```
+
+The definitive study run requires a clean `revision/cercor-major-2026` worktree and
+an explicit execution flag:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m rate.cli.main cercor-run-behavioural --execute-study
+```
+
+The backend launches one R process and performs every fit and leave-one-participant-
+out diagnostic sequentially. It does not load EEG, create worker processes, fit a
+standalone lag-2 model, or overwrite an existing run. The protected run contains the
+derived analysis table, compatibility and row-identity proofs, R model objects,
+coefficient/LRT/R2/CI tables, residual and participant-influence diagnostics, the
+decision summary, session information, and a lifecycle manifest with hashes for all
+inputs and outputs.
+
 ## Dry-run validation
 
 This command validates and prints the resolved plan without creating a manifest, directory, or scientific output:

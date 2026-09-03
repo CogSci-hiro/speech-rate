@@ -95,6 +95,24 @@ def _development_plan(tmp_path: Path):
     )
 
 
+def test_non_permutation_definitive_plan_ignores_eeg_backend_gate(
+    tmp_path: Path,
+) -> None:
+    config = _temporary_config(tmp_path)
+    plan = plan_revision_run(
+        config=config,
+        spec=_spec(level=RunLevel.DEFINITIVE),
+        repository_root=Path.cwd(),
+        input_paths=[config.source_path],
+        output_names=["behavioural_coefficients.csv"],
+        git_state=_clean_git_state(),
+        require_permutation_backend=False,
+    )
+
+    assert plan.qualifies
+    assert not any("permutation backend" in failure for failure in plan.failures)
+
+
 def _manifest_payload(plan):
     return base_manifest_payload(
         config=plan.config,
