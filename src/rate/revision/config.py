@@ -19,10 +19,10 @@ DEFAULT_REVISION_CONFIG_PATH = Path("config/cercor_revision_2026.yaml")
 # are intentionally excluded: semantic constraints below provide useful errors,
 # while this fingerprint catches missing, unknown, and mistyped fields everywhere.
 FROZEN_STRUCTURE_SHA256 = (
-    "b8f240576c22d92bd2a3d636f75276af98ad364a5e74a6bd5f5304a2211c26e0"
+    "e5532064b38fe0ba8c6669eaa9e3fb375ff075d21a2913bf76489b5b49c382b7"
 )
 FROZEN_SCIENTIFIC_SETTINGS_SHA256 = (
-    "d9ac74f243072226fe26821d12f7fcbfa383cebe4e45ed535d61d8394c59ec65"
+    "e2260bcf6e87c62a08046f41d96ec1550ecc9644b21c1b83837fd68dab26d463"
 )
 
 FROZEN_VARIANTS = {
@@ -261,6 +261,7 @@ def _validate_scientific_invariants(revision: Mapping[str, Any]) -> None:
     _validate_time_windows(revision)
     _validate_epoch_variants(revision)
     _validate_permutations(revision)
+    _validate_self_rate_eeg_inference(revision)
     _validate_direct_contrast(revision)
     _validate_local_specificity(revision)
     _validate_behavioural_inference_controls(revision)
@@ -458,6 +459,72 @@ def _validate_direct_contrast(revision: Mapping[str, Any]) -> None:
         revision,
         "direct_contrast.require_synthetic_unit_test_before_scientific_fit",
         True,
+    )
+
+
+def _validate_self_rate_eeg_inference(revision: Mapping[str, Any]) -> None:
+    """Reject drift from the prospective Step 7 inference amendment."""
+    expected = {
+        "inference.self_rate_gatekeeper_amendment.date": "2026-09-03",
+        "inference.self_rate_gatekeeper_amendment.timing": "before_corrected_eeg_analysis",
+        "inference.self_rate_gatekeeper_amendment.result_informed": False,
+        "inference.tfce.start": 0.0,
+        "inference.tfce.step": 0.2,
+        "inference.tfce.height_power": 2.0,
+        "inference.tfce.extent_power": 0.5,
+        "inference.tfce.tails": "two_sided_separate_signed_tfce_with_joint_maximum",
+        "inference.tfce.retain_original_t_sign_for_direction": True,
+        "inference.tfce.adjacency.sensor_template": "mne_packaged_biosemi64",
+        "inference.tfce.adjacency.require_bijective_exact_channel_set": True,
+        "inference.tfce.adjacency.prohibit_drop_substitution_or_result_derived_graph": True,
+        "inference.tfce.adjacency.reorder_to_frozen_epoch_channel_order": True,
+        "inference.tfce.adjacency.matrix_representation": "symmetric_binary_zero_diagonal",
+        "inference.tfce.adjacency.require_no_isolated_sensors": True,
+        "inference.tfce.adjacency.require_connected_sensor_graph": True,
+        "inference.tfce.adjacency.expected_matrix_sha256": "c34d58a54a55adf389124cda599272c7af51d9a9e40b8434799b3444ec3e7da0",
+        "inference.tfce.adjacency.expected_undirected_edge_count": 211,
+        "inference.tfce.adjacency.temporal": "immediately_consecutive_samples_only_no_first_last_wrap",
+        "inference.tfce.adjacency.combined": "sensor_neighbors_same_time_or_same_sensor_consecutive_time",
+        "inference.tfce.adjacency.flattening": "c_order_channel_major_flat_index_equals_channel_index_times_n_times_plus_time_index",
+        "eeg_models.self_rate_primary.full_formula": "EEG ~ self_rate + latency + duration_s + time_within_run + run + (1 | subject_id)",
+        "eeg_models.self_rate_primary.reduced_formula": "EEG ~ latency + duration_s + time_within_run + run + (1 | subject_id)",
+        "eeg_models.self_rate_primary.tested_predictor": "self_rate",
+        "eeg_models.self_rate_primary.statistic": "partial_t_for_standardized_self_rate",
+        "eeg_models.self_rate_primary.eeg_units": "volts",
+        "eeg_models.self_rate_primary.map_representation.shape": [64, 128],
+        "eeg_models.self_rate_primary.map_representation.axis_order": ["channel", "time"],
+        "eeg_models.self_rate_primary.map_representation.t_units": "dimensionless",
+        "eeg_models.self_rate_primary.map_representation.microvolt_display_conversion": "beta_only",
+        "eeg_models.self_rate_primary.significant_components.threshold": "corrected_p <= 0.05",
+        "eeg_models.self_rate_primary.significant_components.split_positive_and_negative_t_before_components": True,
+        "eeg_models.self_rate_primary.intermediate_gate.n_permutations": 1000,
+        "eeg_models.self_rate_primary.intermediate_gate.seed": 2026090321,
+        "eeg_models.self_rate_primary.intermediate_gate.minimum_possible_p": "1 / 1001",
+        "eeg_models.self_rate_primary.stationarity_diagnostics.non_finite_residual_action": "hard_failure",
+        "eeg_models.self_rate_primary.stationarity_diagnostics.diagnostic_warnings_only": True,
+        "eeg_models.self_rate_primary.stationarity_diagnostics.severe_warning_fraction": 0.10,
+        "eeg_models.self_rate_primary.stationarity_diagnostics.severe_warning_applies_to_first_four_thresholds_only": True,
+    }
+    for path, value in expected.items():
+        _require_equal(revision, path, value)
+
+    expected_degrees = {"3": 3, "4": 4, "5": 11, "6": 6, "7": 14, "8": 26}
+    _require_equal(
+        revision,
+        "inference.tfce.adjacency.expected_degree_distribution",
+        expected_degrees,
+    )
+    expected_stationarity = {
+        "absolute_end_to_end_linear_drift_residual_sd": 1.0,
+        "absolute_half_mean_difference_residual_sd": 1.0,
+        "half_variance_ratio_either_direction": 4.0,
+        "wrap_jump_over_median_ordinary_adjacent_absolute_jump": 5.0,
+        "absolute_lag1_autocorrelation_report_only": 0.8,
+    }
+    _require_equal(
+        revision,
+        "eeg_models.self_rate_primary.stationarity_diagnostics.thresholds",
+        expected_stationarity,
     )
 
 

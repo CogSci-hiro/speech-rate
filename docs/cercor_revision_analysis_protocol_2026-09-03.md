@@ -228,6 +228,93 @@ with identical rows and random-effects structure.
 
 ## 6. EEG model specification
 
+### Self-rate EEG inference amendment — 2026-09-03
+
+This controlled amendment was made before any corrected study-EEG analysis or
+inspection of a corrected EEG result. It resolves the explicitly pending sensor
+adjacency, exact model, TFCE, map-representation, component, decision-gate, and
+stationarity-diagnostic choices, including the previous `0.01` versus `0.2` TFCE
+step conflict. Sensor adjacency was selected from the acquisition-system template
+independently of EEG results. The TFCE powers follow the canonical TFCE definition,
+and step `0.2` was chosen prospectively to match the validated backend. No choice in
+this amendment was informed by study EEG results.
+
+At every channel and negative-time sample, the primary full model is:
+
+```text
+EEG ~ self_rate + latency + duration_s + time_within_run + run
+    + (1 | subject_id)
+```
+
+The reduced model is:
+
+```text
+EEG ~ latency + duration_s + time_within_run + run
+    + (1 | subject_id)
+```
+
+`self_rate` is the upcoming self-IPU rate in syllables/second; `duration_s` is that
+IPU's duration in seconds; `latency` is partner-offset-to-self-onset latency in
+seconds, retaining negative values; and `time_within_run` and numeric `run` retain
+their frozen definitions. All fixed continuous predictors use pooled `ddof=0`
+standardisation over the 4,747-row common sample; numeric `run` remains
+unstandardised. EEG remains in volts. The model uses the documented participant
+random-intercept lmeEEG approximation, and the tested statistic is the partial t
+statistic for standardised `self_rate`. The duration-omitted sensitivity is not part
+of this step.
+
+Use MNE's packaged `biosemi64` adjacency template, matched bijectively and reordered
+to the exact frozen epoch channel order after case-folding and removal of
+non-alphanumeric formatting characters only. Require exact channel-set equality, a
+symmetric binary zero-diagonal matrix, no isolated sensors, and one connected sensor
+graph. Do not drop or substitute channels or derive adjacency from EEG results. At
+the amendment, MNE 1.11.0 matched all 64 channels without renaming or reordering;
+the zero-diagonal dense-uint8 C-order matrix hash was
+`c34d58a54a55adf389124cda599272c7af51d9a9e40b8434799b3444ec3e7da0`, with
+211 undirected edges and degree counts 3:3, 4:4, 5:11, 6:6, 7:14, and 8:26.
+Record the runtime version, identity, mapping, hash, edge count, and degrees.
+
+Temporal adjacency connects only consecutive samples on the monotonically
+increasing 128-sample `-2 <= t < 0` grid, without first-to-last wrapping. Combined
+nodes are adjacent only for neighboring sensors at the same time or the same sensor
+at consecutive times. Maps use C-order channel-major flattening,
+`flat_index = channel_index * n_times + time_index`, and are stored as channel by
+time. Beta units are volts per one pooled-SD increase in self rate, SE units are
+volts, t is dimensionless, TFCE is a transformed statistic, and corrected p is a
+probability. Only beta values may later be converted to microvolts.
+
+TFCE uses start `0.0`, step `0.2`, height power `H = 2.0`, and extent power
+`E = 0.5`. For each signed t map, compute positive-tail TFCE from t and negative-tail
+TFCE from `-t`; each permutation contributes the largest value across both tails and
+the complete channel-by-negative-time domain. Nodewise corrected p-values are
+`(1 + number of permutation maxima >= observed TFCE) / (B + 1)`, retaining the
+original t sign for direction. Significance is corrected `p <= 0.05`.
+
+For summary only, a significant component is a connected set of corrected
+`p <= 0.05` nodes under the same adjacency. Find positive and negative t components
+separately and never merge signs. Apply no minimum duration, channel, or node-count
+threshold. Report direction, time range, channel union, node count, peak absolute-t
+location, maximum TFCE, and minimum corrected p. Inference remains nodewise.
+
+The intermediate gate uses exactly 1,000 unique nonidentity permutations, seed
+`2026090321`, and minimum possible p `1/1001`. Minimum corrected `p <= 0.05` is a
+provisional pass; `0.05 < p <= 0.10` is an inconclusive boundary result; and
+`p > 0.10` is a provisional failure requiring a stop before expensive sensitivities
+and an author-level interpretation decision. A pass or boundary result proceeds
+later to the unchanged 5,000-permutation definitive run without model change. The
+intermediate result is not final and must not be reported as such in the manuscript.
+
+For every evaluable participant-by-run-by-channel-by-time residual sequence, record
+end-to-end linear drift and first-half-minus-second-half mean difference divided by
+the sequence residual SD, the bidirectional half-variance ratio, the circular wrap
+jump divided by the median ordinary adjacent absolute jump, and lag-1
+autocorrelation. Thresholds are respectively 1 residual SD, 1 residual SD, 4, 5,
+and absolute autocorrelation 0.8. Autocorrelation is reported but is not alone a
+stationarity failure. A severe warning occurs when more than 10% of evaluable
+sequences exceed any one of the first four thresholds. These diagnostics are
+warnings only and cannot trigger a new permutation method, filtering, exclusion, or
+model change; non-finite residuals are a hard failure.
+
 The primary self-rate, other-rate, joint, direct-contrast, nested, and variance-partition models share the exact 4,747 common-case rows. EEG rate predictors and continuous nuisance predictors are pooled z-scores over that final common sample. `run` remains unstandardised numeric progression.
 
 The primary nuisance covariates are latency, upcoming self-IPU duration, time within run, and numeric run progression. A participant random intercept is represented through the documented lmeEEG approximation. It must not be described as a full sensor-wise mixed model or as including random slopes.

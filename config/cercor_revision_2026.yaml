@@ -119,6 +119,14 @@ cercor_revision_2026:
     implementation_status: "blocked_pending_verified_backend_extension"
     method: "reduced_model_freedman_lane_equivalent"
     permutation_unit: "complete_event_level_sensor_time_residual_vector"
+    self_rate_gatekeeper_amendment:
+      date: "2026-09-03"
+      timing: "before_corrected_eeg_analysis"
+      purpose: "resolve_explicit_pending_items_and_configuration_conflicts"
+      result_informed: false
+      sensor_adjacency_basis: "acquisition_system_template_independent_of_results"
+      tfce_power_basis: "canonical_tfce_definition"
+      tfce_step_basis: "prospective_choice_matching_validated_backend"
     permutation_scheme:
       kind: "circular_shift_reduced_model_residuals"
       group_by: ["subject_id", "run"]
@@ -173,7 +181,36 @@ cercor_revision_2026:
       domain: "complete_pre_onset_sensor_time_space"
       alpha: 0.05
       familywise_control: "separate_for_each_prespecified_scientific_contrast"
-      adjacency: "mne_default_pending_channel_order_verification"
+      start: 0.0
+      step: 0.2
+      height_power: 2.0
+      extent_power: 0.5
+      tails: "two_sided_separate_signed_tfce_with_joint_maximum"
+      p_value_formula: "(1 + count(permutation_maximum >= observed_tfce)) / (B + 1)"
+      retain_original_t_sign_for_direction: true
+      adjacency:
+        sensor_template: "mne_packaged_biosemi64"
+        expected_mne_version_at_amendment: "1.11.0"
+        channel_normalization: "unicode_casefold_then_remove_non_alphanumeric_characters"
+        require_bijective_exact_channel_set: true
+        prohibit_drop_substitution_or_result_derived_graph: true
+        reorder_to_frozen_epoch_channel_order: true
+        matrix_representation: "symmetric_binary_zero_diagonal"
+        require_no_isolated_sensors: true
+        require_connected_sensor_graph: true
+        matrix_hash_algorithm: "sha256_dense_uint8_c_order_after_zeroing_diagonal"
+        expected_matrix_sha256: "c34d58a54a55adf389124cda599272c7af51d9a9e40b8434799b3444ec3e7da0"
+        expected_undirected_edge_count: 211
+        expected_degree_distribution:
+          "3": 3
+          "4": 4
+          "5": 11
+          "6": 6
+          "7": 14
+          "8": 26
+        temporal: "immediately_consecutive_samples_only_no_first_last_wrap"
+        combined: "sensor_neighbors_same_time_or_same_sensor_consecutive_time"
+        flattening: "c_order_channel_major_flat_index_equals_channel_index_times_n_times_plus_time_index"
     tails:
       signed_coefficients: "two_sided"
       nested_f: "positive"
@@ -380,6 +417,65 @@ cercor_revision_2026:
       group: "subject_id"
       structure: "lmeeeg_random_intercept_approximation"
       equivalent_to_full_sensorwise_random_slope_mixed_model: false
+    self_rate_primary:
+      full_formula: "EEG ~ self_rate + latency + duration_s + time_within_run + run + (1 | subject_id)"
+      reduced_formula: "EEG ~ latency + duration_s + time_within_run + run + (1 | subject_id)"
+      tested_predictor: "self_rate"
+      statistic: "partial_t_for_standardized_self_rate"
+      eeg_units: "volts"
+      map_representation:
+        shape: [64, 128]
+        axis_order: ["channel", "time"]
+        channel_axis: "exact_frozen_epoch_channel_order"
+        time_axis: "monotonically_increasing_minus_2_inclusive_to_0_exclusive"
+        flattening: "c_order_channel_major_flat_index_equals_channel_index_times_n_times_plus_time_index"
+        beta_units: "volts_per_one_pooled_sd_increase_in_self_rate"
+        se_units: "volts"
+        t_units: "dimensionless"
+        tfce_units: "transformed_statistic_not_voltage"
+        corrected_p_units: "probability"
+        microvolt_display_conversion: "beta_only"
+      significant_components:
+        role: "summarization_only_nodewise_tfce_remains_inferential"
+        threshold: "corrected_p <= 0.05"
+        connectivity: "same_combined_sensor_time_adjacency"
+        split_positive_and_negative_t_before_components: true
+        minimum_duration_samples: null
+        minimum_channels: null
+        minimum_nodes: null
+        report:
+          - "direction"
+          - "time_range"
+          - "channel_union"
+          - "node_count"
+          - "peak_absolute_t_location"
+          - "maximum_tfce"
+          - "minimum_corrected_p"
+      intermediate_gate:
+        n_permutations: 1000
+        seed: 2026090321
+        minimum_possible_p: "1 / 1001"
+        provisional_pass: "minimum_corrected_p <= 0.05"
+        inconclusive_boundary: "0.05 < minimum_corrected_p <= 0.10"
+        provisional_failure: "minimum_corrected_p > 0.10"
+        pass_action: "proceed_later_to_definitive_5000_permutation_run"
+        boundary_action: "proceed_to_definitive_run_without_model_change"
+        failure_action: "stop_before_expensive_sensitivities_and_request_author_interpretation"
+        manuscript_status: "intermediate_result_not_final"
+      stationarity_diagnostics:
+        sequence_unit: ["subject_id", "run", "channel", "time"]
+        standardization: "drift_and_mean_difference_divided_by_sequence_residual_sd"
+        non_finite_residual_action: "hard_failure"
+        diagnostic_warnings_only: true
+        prohibit_method_filter_exclusion_or_model_change: true
+        thresholds:
+          absolute_end_to_end_linear_drift_residual_sd: 1.0
+          absolute_half_mean_difference_residual_sd: 1.0
+          half_variance_ratio_either_direction: 4.0
+          wrap_jump_over_median_ordinary_adjacent_absolute_jump: 5.0
+          absolute_lag1_autocorrelation_report_only: 0.8
+        severe_warning_fraction: 0.10
+        severe_warning_applies_to_first_four_thresholds_only: true
     self_rate_duration_sensitivity:
       omit: "duration_s"
       reason: "mechanically_related_to_self_rate"

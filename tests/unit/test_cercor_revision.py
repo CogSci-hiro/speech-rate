@@ -166,6 +166,34 @@ def test_loads_frozen_revision_configuration() -> None:
         behavioural["local_specificity"]["standalone_adjacent_or_lag2_models"]
         is False
     )
+    tfce = config.revision["inference"]["tfce"]
+    assert tfce["start"] == 0.0
+    assert tfce["step"] == 0.2
+    assert tfce["height_power"] == 2.0
+    assert tfce["extent_power"] == 0.5
+    assert tfce["adjacency"]["sensor_template"] == "mne_packaged_biosemi64"
+    primary = config.revision["eeg_models"]["self_rate_primary"]
+    assert primary["full_formula"].startswith("EEG ~ self_rate + latency")
+    assert primary["reduced_formula"].startswith("EEG ~ latency")
+    assert primary["intermediate_gate"]["seed"] == 2026090321
+
+
+def test_self_rate_tfce_step_cannot_drift(tmp_path: Path) -> None:
+    def mutate(payload: dict) -> None:
+        payload["cercor_revision_2026"]["inference"]["tfce"]["step"] = 0.01
+
+    with pytest.raises(RevisionConfigError, match="inference.tfce.step"):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
+
+
+def test_self_rate_formula_cannot_drift(tmp_path: Path) -> None:
+    def mutate(payload: dict) -> None:
+        payload["cercor_revision_2026"]["eeg_models"]["self_rate_primary"][
+            "full_formula"
+        ] = "EEG ~ self_rate + latency + (1 | subject_id)"
+
+    with pytest.raises(RevisionConfigError, match="full_formula"):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
 
 
 def test_behavioural_inference_controls_cannot_drift(tmp_path: Path) -> None:
