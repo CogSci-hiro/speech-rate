@@ -16,6 +16,7 @@ LOGGER = logging.getLogger(__name__)
 _COMMANDS = {
     "validate-config": "rate.cli.commands.validate_config",
     "write-manifest": "rate.cli.commands.write_manifest",
+    "cercor-revision-dry-run": "rate.cli.commands.cercor_revision_dry_run",
     "dataset-index": "rate.cli.commands.dataset_index",
     "build-events": "rate.cli.commands.build_events",
     "preprocess-subject": "rate.cli.commands.preprocess_subject",

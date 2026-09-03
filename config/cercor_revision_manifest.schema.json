@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cercor_revision_manifest.schema.json",
+  "title": "Cerebral Cortex revision run provenance manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "revision_id",
+    "analysis_identifier",
+    "run_identity",
+    "run_spec",
+    "reporting_level",
+    "lifecycle",
+    "git",
+    "configuration",
+    "invocation",
+    "environment",
+    "inputs",
+    "selected_events",
+    "scientific_design",
+    "planned_outputs",
+    "outputs",
+    "runtime_seconds",
+    "warnings",
+    "validation_results"
+  ],
+  "properties": {
+    "schema_version": {"const": "1.0.0"},
+    "revision_id": {"const": "cercor_revision_2026"},
+    "analysis_identifier": {"type": "string", "minLength": 1},
+    "run_identity": {"type": "string", "minLength": 1},
+    "run_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["analysis_name", "preprocessing_variant", "sample_id", "model_or_contrast_id", "permutation_level"],
+      "properties": {
+        "analysis_name": {"type": "string", "minLength": 1},
+        "preprocessing_variant": {"type": "string", "minLength": 1},
+        "sample_id": {"type": "string", "minLength": 1},
+        "model_or_contrast_id": {"type": "string", "minLength": 1},
+        "permutation_level": {"enum": ["development", "intermediate", "definitive"]}
+      }
+    },
+    "reporting_level": {"enum": ["development", "intermediate", "definitive"]},
+    "lifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "complete", "started_at_utc", "completed_at_utc"],
+      "properties": {
+        "status": {"enum": ["running", "success", "failure", "interrupted"]},
+        "complete": {"type": "boolean"},
+        "started_at_utc": {"type": "string", "format": "date-time"},
+        "completed_at_utc": {"type": ["string", "null"], "format": "date-time"}
+      }
+    },
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commit_hash", "branch", "detached", "dirty", "dirty_files", "dirty_diff_sha256"],
+      "properties": {
+        "commit_hash": {"type": "string", "minLength": 1},
+        "branch": {"type": ["string", "null"]},
+        "detached": {"type": "boolean"},
+        "dirty": {"type": "boolean"},
+        "dirty_files": {"type": "array", "items": {"type": "string"}},
+        "dirty_diff_sha256": {"type": ["string", "null"]}
+      }
+    },
+    "configuration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "snapshot", "sha256", "structure_sha256"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "snapshot": {"type": "object"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "structure_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "invocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "arguments", "working_directory"],
+      "properties": {
+        "command": {"type": "string", "minLength": 1},
+        "arguments": {"type": "array", "items": {"type": "string"}},
+        "working_directory": {"type": "string", "minLength": 1}
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["python_version", "r_version", "packages", "platform", "hostname"],
+      "properties": {
+        "python_version": {"type": "string", "minLength": 1},
+        "r_version": {"type": "string", "minLength": 1},
+        "packages": {"type": "object", "additionalProperties": {"type": "string"}},
+        "platform": {"type": "string", "minLength": 1},
+        "hostname": {"type": "string", "minLength": 1}
+      }
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "canonical_path", "exists", "size_bytes", "mtime_ns", "identity_method", "sha256", "identity_note"],
+        "properties": {
+          "path": {"type": "string"},
+          "canonical_path": {"type": "string"},
+          "exists": {"type": "boolean"},
+          "size_bytes": {"type": ["integer", "null"], "minimum": 0},
+          "mtime_ns": {"type": ["integer", "null"], "minimum": 0},
+          "identity_method": {"enum": ["streaming_sha256", "metadata_only", "missing"]},
+          "sha256": {"type": ["string", "null"]},
+          "identity_note": {"type": "string"}
+        }
+      }
+    },
+    "selected_events": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ordered_event_ids_sha256", "total_trials", "participants", "dyads"],
+      "properties": {
+        "ordered_event_ids_sha256": {"type": ["string", "null"]},
+        "total_trials": {"type": ["integer", "null"], "minimum": 0},
+        "participants": {"type": ["integer", "null"], "minimum": 0},
+        "dyads": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "scientific_design": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model_formula", "null_or_reduced_formula", "fixed_effects", "random_effects", "predictor_scaling",
+        "preprocessing_variant", "confirmatory_interval_s", "permutation_method",
+        "exchangeability_blocks", "permutation_count", "random_seed", "sensor_adjacency_identity"
+      ],
+      "properties": {
+        "model_formula": {"type": ["string", "null"]},
+        "null_or_reduced_formula": {"type": ["string", "null"]},
+        "fixed_effects": {"type": "array", "items": {"type": "string"}},
+        "random_effects": {"type": "array", "items": {"type": "string"}},
+        "predictor_scaling": {"type": "object"},
+        "preprocessing_variant": {"type": "string", "minLength": 1},
+        "confirmatory_interval_s": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["start", "end", "end_inclusive"],
+          "properties": {
+            "start": {"type": "number"},
+            "end": {"type": "number", "maximum": 0},
+            "end_inclusive": {"const": false}
+          }
+        },
+        "permutation_method": {"type": ["string", "null"]},
+        "exchangeability_blocks": {"type": "array", "items": {"type": "string"}},
+        "permutation_count": {"type": ["integer", "null"], "minimum": 1},
+        "random_seed": {"type": ["integer", "null"]},
+        "sensor_adjacency_identity": {"type": ["string", "null"]}
+      }
+    },
+    "planned_outputs": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    "outputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "canonical_path", "exists", "size_bytes", "mtime_ns", "identity_method", "sha256", "identity_note"],
+        "properties": {
+          "path": {"type": "string"},
+          "canonical_path": {"type": "string"},
+          "exists": {"type": "boolean"},
+          "size_bytes": {"type": ["integer", "null"], "minimum": 0},
+          "mtime_ns": {"type": ["integer", "null"], "minimum": 0},
+          "identity_method": {"enum": ["streaming_sha256", "metadata_only", "missing"]},
+          "sha256": {"type": ["string", "null"]},
+          "identity_note": {"type": "string"}
+        }
+      }
+    },
+    "runtime_seconds": {"type": ["number", "null"], "minimum": 0},
+    "warnings": {"type": "array", "items": {"type": "string"}},
+    "validation_results": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed", "checks", "failures"],
+      "properties": {
+        "passed": {"type": "boolean"},
+        "checks": {"type": "array", "items": {"type": "string"}},
+        "failures": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

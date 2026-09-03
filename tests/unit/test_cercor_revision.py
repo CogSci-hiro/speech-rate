@@ -1,0 +1,432 @@
+"""Synthetic tests for protected Cerebral Cortex revision infrastructure."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Callable
+
+import pytest
+import yaml
+
+from rate.revision import (
+    GitState,
+    RevisionConfigError,
+    RevisionManifestSession,
+    RevisionOutputGuard,
+    RevisionRunSpec,
+    RunLevel,
+    ScientificRunMetadata,
+    UnsafeRevisionPathError,
+    base_manifest_payload,
+    build_run_identity,
+    capture_git_state,
+    load_cercor_revision_config,
+    plan_revision_run,
+)
+
+FROZEN_CONFIG = Path("config/cercor_revision_2026.yaml")
+
+
+def _payload() -> dict:
+    return yaml.safe_load(FROZEN_CONFIG.read_text(encoding="utf-8"))
+
+
+def _write_mutated_config(
+    tmp_path: Path,
+    mutate: Callable[[dict], None] | None = None,
+    *,
+    output_root: Path | None = None,
+) -> Path:
+    payload = _payload()
+    revision = payload["cercor_revision_2026"]
+    if output_root is not None:
+        revision["paths"]["revised_output_root"] = str(output_root)
+    if mutate is not None:
+        mutate(payload)
+    path = tmp_path / "cercor_revision_2026.yaml"
+    path.write_text(yaml.safe_dump(payload, sort_keys=True), encoding="utf-8")
+    return path
+
+
+def _temporary_config(tmp_path: Path):
+    root = tmp_path / "legacy" / "cercor_revision_2026"
+    return load_cercor_revision_config(
+        _write_mutated_config(tmp_path, output_root=root)
+    )
+
+
+def _spec(
+    *,
+    level: RunLevel = RunLevel.DEVELOPMENT,
+    model: str = "self_rate",
+    variant: str = "primary_no_epoch_correction",
+) -> RevisionRunSpec:
+    return RevisionRunSpec(
+        analysis_name="eeg_primary",
+        preprocessing_variant=variant,
+        sample_id="common_case",
+        model_or_contrast_id=model,
+        permutation_level=level,
+    )
+
+
+def _clean_git_state() -> GitState:
+    return GitState(
+        commit_hash="a" * 40,
+        branch="revision/cercor-major-2026",
+        detached=False,
+        dirty=False,
+        dirty_files=(),
+        dirty_diff_sha256=None,
+    )
+
+
+def _development_plan(tmp_path: Path):
+    config = _temporary_config(tmp_path)
+    return plan_revision_run(
+        config=config,
+        spec=_spec(),
+        repository_root=Path.cwd(),
+        input_paths=[config.source_path],
+        output_names=["sensor_time_statistics.npy"],
+        git_state=_clean_git_state(),
+    )
+
+
+def _manifest_payload(plan):
+    return base_manifest_payload(
+        config=plan.config,
+        run_spec=plan.spec,
+        run_identity=plan.run_identity,
+        git_state=plan.git_state,
+        input_identities=plan.input_identities,
+        planned_outputs=plan.output_paths,
+        command="rate synthetic-test",
+        arguments=["--synthetic"],
+        working_directory=Path.cwd(),
+        scientific=ScientificRunMetadata(),
+        validation_checks=plan.validation_checks,
+        validation_failures=plan.failures,
+        warnings=plan.warnings,
+    )
+
+
+def test_loads_frozen_revision_configuration() -> None:
+    config = load_cercor_revision_config(FROZEN_CONFIG)
+
+    assert config.revision["population"]["common_case"]["observations"] == 4747
+    assert (
+        config.revision["inference"]["permutation_stages"]["definitive"][
+            "n_permutations"
+        ]
+        == 5000
+    )
+    assert len(config.config_hash) == 64
+
+
+def test_missing_required_field_is_rejected(tmp_path: Path) -> None:
+    def mutate(payload: dict) -> None:
+        del payload["cercor_revision_2026"]["population"]["common_case"]["observations"]
+
+    with pytest.raises(RevisionConfigError):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
+
+
+def test_invalid_field_type_is_rejected(tmp_path: Path) -> None:
+    def mutate(payload: dict) -> None:
+        payload["cercor_revision_2026"]["population"]["common_case"]["observations"] = (
+            "4747"
+        )
+
+    with pytest.raises(RevisionConfigError):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
+
+
+def test_unknown_preprocessing_variant_is_rejected(tmp_path: Path) -> None:
+    def mutate(payload: dict) -> None:
+        variants = payload["cercor_revision_2026"]["epoch_variants"]["variants"]
+        variants["outcome_informed_variant"] = dict(
+            variants["primary_no_epoch_correction"]
+        )
+
+    with pytest.raises(RevisionConfigError):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
+
+
+def test_confirmatory_window_reaching_zero_is_rejected(tmp_path: Path) -> None:
+    def mutate(payload: dict) -> None:
+        window = payload["cercor_revision_2026"]["eeg_time"][
+            "confirmatory_pre_onset_window_s"
+        ]
+        window["end_inclusive"] = True
+
+    with pytest.raises(RevisionConfigError, match="t >= 0|end_inclusive"):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
+
+
+def test_post_onset_baseline_is_rejected(tmp_path: Path) -> None:
+    def mutate(payload: dict) -> None:
+        variants = payload["cercor_revision_2026"]["epoch_variants"]["variants"]
+        variants["sensitivity_early_baseline"]["baseline"]["end_s"] = 0.1
+
+    with pytest.raises(RevisionConfigError, match="post-onset baseline"):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
+
+
+def test_post_onset_detrending_is_rejected(tmp_path: Path) -> None:
+    def mutate(payload: dict) -> None:
+        variants = payload["cercor_revision_2026"]["epoch_variants"]["variants"]
+        variants["sensitivity_preonset_detrend"]["detrend"]["fit_time_expression"] = (
+            "t <= 0.5"
+        )
+
+    with pytest.raises(RevisionConfigError, match="only t < 0"):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
+
+
+def test_insufficient_definitive_permutations_are_rejected(tmp_path: Path) -> None:
+    def mutate(payload: dict) -> None:
+        stages = payload["cercor_revision_2026"]["inference"]["permutation_stages"]
+        stages["definitive"]["n_permutations"] = 4999
+
+    with pytest.raises(RevisionConfigError, match="at least 5000"):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
+
+
+def test_unrestricted_trial_permutation_is_rejected(tmp_path: Path) -> None:
+    def mutate(payload: dict) -> None:
+        scheme = payload["cercor_revision_2026"]["inference"]["permutation_scheme"]
+        scheme["kind"] = "unrestricted_trial_shuffle"
+
+    with pytest.raises(RevisionConfigError, match="circular_shift|shuffling"):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
+
+
+def test_silent_common_sample_change_is_rejected(tmp_path: Path) -> None:
+    def mutate(payload: dict) -> None:
+        payload["cercor_revision_2026"]["population"]["common_case"]["observations"] = (
+            4746
+        )
+
+    with pytest.raises(RevisionConfigError, match="4747"):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
+
+
+def test_output_outside_namespace_is_rejected(tmp_path: Path) -> None:
+    guard = RevisionOutputGuard(tmp_path / "cercor_revision_2026")
+
+    with pytest.raises(UnsafeRevisionPathError, match="Absolute"):
+        guard.resolve_relative(tmp_path / "legacy" / "result.npy")
+
+
+def test_path_traversal_is_rejected(tmp_path: Path) -> None:
+    guard = RevisionOutputGuard(tmp_path / "cercor_revision_2026")
+
+    with pytest.raises(UnsafeRevisionPathError, match="traversal|escapes"):
+        guard.resolve_relative("../submitted/results.npy")
+
+
+def test_symlink_escape_is_rejected(tmp_path: Path) -> None:
+    root = tmp_path / "cercor_revision_2026"
+    outside = tmp_path / "submitted"
+    root.mkdir()
+    outside.mkdir()
+    (root / "escape").symlink_to(outside, target_is_directory=True)
+    guard = RevisionOutputGuard(root)
+
+    with pytest.raises(UnsafeRevisionPathError, match="escapes|Symlink"):
+        guard.resolve_relative("escape/result.npy")
+
+
+def test_existing_output_is_not_overwritten(tmp_path: Path) -> None:
+    guard = RevisionOutputGuard(tmp_path / "cercor_revision_2026")
+    run_identity = "analysis__variant__sample__model__development__cfg-123__run-456"
+    output = guard.resolve_run_output(
+        run_identity=run_identity,
+        level=RunLevel.DEVELOPMENT,
+        logical_name="sensor_time_statistics.npy",
+    )
+    output.parent.mkdir(parents=True)
+    output.write_bytes(b"existing")
+
+    with pytest.raises(UnsafeRevisionPathError, match="overwrite"):
+        guard.resolve_run_output(
+            run_identity=run_identity,
+            level=RunLevel.DEVELOPMENT,
+            logical_name="sensor_time_statistics.npy",
+        )
+
+
+def test_generic_output_name_is_rejected(tmp_path: Path) -> None:
+    guard = RevisionOutputGuard(tmp_path / "cercor_revision_2026")
+
+    with pytest.raises(UnsafeRevisionPathError, match="specific filename"):
+        guard.resolve_run_output(
+            run_identity="specific-run-identity",
+            level=RunLevel.DEFINITIVE,
+            logical_name="results.npy",
+        )
+
+
+def test_configuration_hash_is_deterministic() -> None:
+    first = load_cercor_revision_config(FROZEN_CONFIG)
+    second = load_cercor_revision_config(FROZEN_CONFIG)
+
+    assert first.config_hash == second.config_hash
+
+
+def test_run_identity_is_deterministic(tmp_path: Path) -> None:
+    config = _temporary_config(tmp_path)
+
+    assert build_run_identity(config, _spec()) == build_run_identity(config, _spec())
+
+
+def test_scientifically_different_runs_have_different_identities(
+    tmp_path: Path,
+) -> None:
+    config = _temporary_config(tmp_path)
+
+    assert build_run_identity(config, _spec(model="self_rate")) != build_run_identity(
+        config, _spec(model="difference_rate")
+    )
+
+
+def test_git_state_records_clean_and_dirty_worktrees(tmp_path: Path) -> None:
+    repository = tmp_path / "repo"
+    repository.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "tests@example.invalid"],
+        cwd=repository,
+        check=True,
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "Revision Tests"], cwd=repository, check=True
+    )
+    tracked = repository / "tracked.txt"
+    tracked.write_text("clean\n", encoding="utf-8")
+    subprocess.run(["git", "add", "tracked.txt"], cwd=repository, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "fixture"], cwd=repository, check=True)
+
+    clean = capture_git_state(repository)
+    tracked.write_text("dirty\n", encoding="utf-8")
+    dirty = capture_git_state(repository)
+
+    assert clean.dirty is False
+    assert clean.dirty_diff_sha256 is None
+    assert dirty.dirty is True
+    assert dirty.dirty_files == ("tracked.txt",)
+    assert dirty.dirty_diff_sha256 is not None
+
+
+def test_manifest_completes_atomically(tmp_path: Path) -> None:
+    plan = _development_plan(tmp_path)
+    payload = _manifest_payload(plan)
+
+    with RevisionManifestSession(plan.manifest_path, payload):
+        running = json.loads(plan.manifest_path.read_text(encoding="utf-8"))
+        assert running["lifecycle"] == {
+            "status": "running",
+            "complete": False,
+            "started_at_utc": running["lifecycle"]["started_at_utc"],
+            "completed_at_utc": None,
+        }
+        plan.output_paths[0].parent.mkdir(parents=True, exist_ok=True)
+        plan.output_paths[0].write_bytes(b"synthetic output")
+
+    completed = json.loads(plan.manifest_path.read_text(encoding="utf-8"))
+    assert completed["lifecycle"]["status"] == "success"
+    assert completed["lifecycle"]["complete"] is True
+    assert completed["runtime_seconds"] >= 0
+    assert completed["outputs"][0]["identity_method"] == "streaming_sha256"
+    assert completed["outputs"][0]["sha256"] is not None
+    assert not list(plan.manifest_path.parent.glob(f".{plan.manifest_path.name}.tmp-*"))
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_status"),
+    [
+        (RuntimeError("synthetic failure"), "failure"),
+        (KeyboardInterrupt(), "interrupted"),
+    ],
+)
+def test_failed_or_interrupted_manifest_stays_incomplete(
+    tmp_path: Path, error: BaseException, expected_status: str
+) -> None:
+    plan = _development_plan(tmp_path)
+    session = RevisionManifestSession(
+        plan.manifest_path, _manifest_payload(plan)
+    ).start()
+
+    session.fail(error, interrupted=isinstance(error, KeyboardInterrupt))
+
+    payload = json.loads(plan.manifest_path.read_text(encoding="utf-8"))
+    assert payload["lifecycle"]["status"] == expected_status
+    assert payload["lifecycle"]["complete"] is False
+    assert payload["lifecycle"]["completed_at_utc"] is not None
+
+
+def test_missing_planned_output_marks_manifest_failed(tmp_path: Path) -> None:
+    plan = _development_plan(tmp_path)
+
+    with pytest.raises(RevisionConfigError, match="planned outputs are missing"):
+        with RevisionManifestSession(plan.manifest_path, _manifest_payload(plan)):
+            pass
+
+    payload = json.loads(plan.manifest_path.read_text(encoding="utf-8"))
+    assert payload["lifecycle"]["status"] == "failure"
+    assert payload["lifecycle"]["complete"] is False
+
+
+def test_manifest_session_revalidates_protected_output_paths(tmp_path: Path) -> None:
+    plan = _development_plan(tmp_path)
+    payload = _manifest_payload(plan)
+    payload["planned_outputs"] = [
+        str(tmp_path / "submitted" / "sensor_time_statistics.npy")
+    ]
+
+    with pytest.raises(UnsafeRevisionPathError, match="escapes"):
+        RevisionManifestSession(plan.manifest_path, payload).start()
+
+    assert not plan.manifest_path.exists()
+
+
+def test_development_output_is_labelled_and_separated(tmp_path: Path) -> None:
+    plan = _development_plan(tmp_path)
+
+    assert plan.qualifies
+    assert all(
+        "/development_only/" in str(path)
+        for path in (*plan.output_paths, plan.manifest_path)
+    )
+    assert all(
+        plan.run_identity in path.name
+        for path in (*plan.output_paths, plan.manifest_path)
+    )
+    assert "/definitive/" not in str(plan.output_paths[0])
+
+
+def test_definitive_dirty_git_state_fails_closed(tmp_path: Path) -> None:
+    config = _temporary_config(tmp_path)
+    dirty = GitState(
+        commit_hash="b" * 40,
+        branch="revision/cercor-major-2026",
+        detached=False,
+        dirty=True,
+        dirty_files=("source.py",),
+        dirty_diff_sha256="c" * 64,
+    )
+    plan = plan_revision_run(
+        config=config,
+        spec=_spec(level=RunLevel.DEFINITIVE),
+        repository_root=Path.cwd(),
+        input_paths=[config.source_path],
+        output_names=["sensor_time_statistics.npy"],
+        git_state=dirty,
+    )
+
+    assert not plan.qualifies
+    assert any("dirty" in failure for failure in plan.failures)
+    assert any("backend status" in failure for failure in plan.failures)

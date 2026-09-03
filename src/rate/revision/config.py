@@ -1,0 +1,424 @@
+"""Loading and fail-closed validation for the frozen Cerebral Cortex revision."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping
+
+from rate.config import ConfigValidationError, load_yaml_config
+
+REVISION_ID = "cercor_revision_2026"
+DEFAULT_REVISION_CONFIG_PATH = Path("config/cercor_revision_2026.yaml")
+
+# SHA-256 of the complete key/container/type structure of the frozen YAML. Values
+# are intentionally excluded: semantic constraints below provide useful errors,
+# while this fingerprint catches missing, unknown, and mistyped fields everywhere.
+FROZEN_STRUCTURE_SHA256 = (
+    "a6cd65524905df798c6476dcac8bc5e6df4393096968910315eb8061f076e46a"
+)
+FROZEN_SCIENTIFIC_SETTINGS_SHA256 = (
+    "67ecd19d534798c86c03c978b6c6f3d392cd86b570a66460fcef4202e03843f3"
+)
+
+FROZEN_VARIANTS = {
+    "primary_no_epoch_correction",
+    "sensitivity_early_baseline",
+    "sensitivity_preonset_detrend",
+    "legacy_whole_epoch_correction",
+}
+PERMUTATION_LEVELS = ("smoke", "intermediate", "definitive")
+PERMUTATION_COUNTS = {"smoke": 25, "intermediate": 1000, "definitive": 5000}
+SEED_CONTRASTS = (
+    "self_rate",
+    "other_rate",
+    "difference_rate",
+    "nested_drop_self_rate",
+    "nested_drop_other_rate",
+    "other_rate_positive_latency",
+    "other_rate_occupancy_adjusted",
+    "self_rate_no_duration",
+)
+
+
+class RevisionConfigError(ConfigValidationError):
+    """Raised when the frozen revision configuration is unsafe or inconsistent."""
+
+
+@dataclass(frozen=True)
+class RevisionConfig:
+    """Validated revision configuration exposed to future workflow code."""
+
+    source_path: Path
+    data: Mapping[str, Any]
+    config_hash: str
+    structure_hash: str
+
+    @property
+    def revision(self) -> Mapping[str, Any]:
+        """Return the validated revision section."""
+        return self.data[REVISION_ID]
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return a defensive copy suitable for provenance serialization."""
+        return copy.deepcopy(dict(self.data))
+
+
+def canonical_json(payload: Mapping[str, Any]) -> str:
+    """Serialize a mapping deterministically for hashing and manifests."""
+    return json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    )
+
+
+def configuration_hash(payload: Mapping[str, Any]) -> str:
+    """Return the deterministic SHA-256 of a complete configuration snapshot."""
+    return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
+
+
+def configuration_structure_hash(payload: Mapping[str, Any]) -> str:
+    """Hash every mapping key, container position, and scalar type."""
+    structure: list[tuple[str, str]] = []
+
+    def visit(value: Any, path: str) -> None:
+        if isinstance(value, Mapping):
+            structure.append((path, "object"))
+            for key in sorted(value):
+                if not isinstance(key, str):
+                    raise RevisionConfigError(
+                        f"Configuration key at {path} is not a string: {key!r}"
+                    )
+                visit(value[key], f"{path}.{key}")
+            return
+        if isinstance(value, list):
+            structure.append((path, "array"))
+            for index, item in enumerate(value):
+                visit(item, f"{path}[{index}]")
+            return
+        if value is None:
+            scalar_type = "null"
+        elif isinstance(value, bool):
+            scalar_type = "boolean"
+        elif isinstance(value, int):
+            scalar_type = "integer"
+        elif isinstance(value, float):
+            scalar_type = "number"
+        elif isinstance(value, str):
+            scalar_type = "string"
+        else:
+            raise RevisionConfigError(
+                f"Unsupported value type at {path}: {type(value).__name__}"
+            )
+        structure.append((path, scalar_type))
+
+    visit(payload, "$")
+    encoded = json.dumps(structure, ensure_ascii=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def scientific_settings_hash(revision: Mapping[str, Any]) -> str:
+    """Hash frozen decisions while excluding operational state and machine path."""
+    scientific = copy.deepcopy(dict(revision))
+    scientific["paths"].pop("revised_output_root")
+    scientific["protocol"].pop("status")
+    scientific["protocol"].pop("execution_enabled")
+    scientific["inference"].pop("implementation_status")
+    scientific["provenance_manifest"].pop("implementation_status")
+    return configuration_hash(scientific)
+
+
+def load_cercor_revision_config(
+    path: Path | str = DEFAULT_REVISION_CONFIG_PATH,
+) -> RevisionConfig:
+    """Load and validate the authoritative Cerebral Cortex revision YAML."""
+    source_path = Path(path).expanduser().resolve()
+    raw = load_yaml_config(source_path)
+    _validate_required_sections(raw)
+    structure_hash = configuration_structure_hash(raw)
+    if structure_hash != FROZEN_STRUCTURE_SHA256:
+        raise RevisionConfigError(
+            "Revision configuration structure differs from the frozen specification "
+            f"(expected {FROZEN_STRUCTURE_SHA256}, got {structure_hash}). "
+            "A field is missing, unknown, reordered in a scientific list, or has the wrong type."
+        )
+    _validate_scientific_invariants(raw[REVISION_ID])
+    return RevisionConfig(
+        source_path=source_path,
+        data=copy.deepcopy(raw),
+        config_hash=configuration_hash(raw),
+        structure_hash=structure_hash,
+    )
+
+
+def _validate_required_sections(payload: Mapping[str, Any]) -> None:
+    if set(payload) != {REVISION_ID}:
+        raise RevisionConfigError(
+            f"Configuration root must contain only {REVISION_ID!r}."
+        )
+    revision = payload.get(REVISION_ID)
+    if not isinstance(revision, Mapping):
+        raise RevisionConfigError(f"{REVISION_ID} must be an object.")
+    required = {
+        "protocol",
+        "paths",
+        "population",
+        "events",
+        "eeg_time",
+        "epoch_variants",
+        "inference",
+        "behavioural",
+        "eeg_models",
+        "partner_overlap_controls",
+        "direct_contrast",
+        "nested_models",
+        "variance_partition",
+        "superseded_analyses",
+        "provenance_manifest",
+        "decision_gates",
+    }
+    missing = sorted(required.difference(revision))
+    unknown = sorted(set(revision).difference(required))
+    if missing or unknown:
+        raise RevisionConfigError(
+            f"Invalid revision sections; missing={missing}, unknown={unknown}."
+        )
+
+
+def _value(mapping: Mapping[str, Any], dotted_path: str) -> Any:
+    current: Any = mapping
+    for part in dotted_path.split("."):
+        if not isinstance(current, Mapping) or part not in current:
+            raise RevisionConfigError(
+                f"Missing required revision setting: {dotted_path}"
+            )
+        current = current[part]
+    return current
+
+
+def _require_equal(mapping: Mapping[str, Any], path: str, expected: Any) -> None:
+    actual = _value(mapping, path)
+    if actual != expected:
+        raise RevisionConfigError(
+            f"Frozen setting {path} must be {expected!r}; got {actual!r}."
+        )
+
+
+def _validate_scientific_invariants(revision: Mapping[str, Any]) -> None:
+    frozen_values = {
+        "protocol.id": REVISION_ID,
+        "protocol.frozen_date": "2026-09-03",
+        "paths.revision_namespace": REVISION_ID,
+        "population.complete_analysed_participants": 32,
+        "population.common_case.observations": 4747,
+        "population.common_case.participants": 30,
+        "population.common_case.dyads": 15,
+        "population.common_case.row_key": "event_id",
+        "population.common_case.order_key": [
+            "subject_id",
+            "run",
+            "self_ipu_onset",
+            "event_id",
+        ],
+        "population.common_case.require_identical_rows_for_comparative_models": True,
+        "population.common_case.require_identical_rows_across_permutations": True,
+        "population.latency_subsets.positive.observations": 3675,
+        "population.latency_subsets.negative.observations": 1070,
+        "population.latency_subsets.zero.observations": 2,
+        "events.minimum_ipu_duration_s": 0.3,
+        "events.minimum_syllables": 3,
+        "eeg_time.extraction_window_s.start": -2.0,
+        "eeg_time.extraction_window_s.end": 0.5,
+        "eeg_time.confirmatory_pre_onset_window_s.start": -2.0,
+        "eeg_time.confirmatory_pre_onset_window_s.end": 0.0,
+        "eeg_time.confirmatory_pre_onset_window_s.end_inclusive": False,
+        "eeg_time.confirmatory_pre_onset_window_s.expected_samples_at_64_hz": 128,
+        "epoch_variants.primary": "primary_no_epoch_correction",
+    }
+    for path, expected in frozen_values.items():
+        _require_equal(revision, path, expected)
+
+    latency_total = sum(
+        int(_value(revision, f"population.latency_subsets.{label}.observations"))
+        for label in ("positive", "negative", "zero")
+    )
+    if latency_total != 4747:
+        raise RevisionConfigError(
+            "Latency subset counts must sum to the 4,747 common-case observations."
+        )
+
+    output_root = Path(str(_value(revision, "paths.revised_output_root"))).expanduser()
+    if output_root.name != REVISION_ID:
+        raise RevisionConfigError(
+            f"Revised output root must end with the namespace {REVISION_ID!r}."
+        )
+
+    _validate_time_windows(revision)
+    _validate_epoch_variants(revision)
+    _validate_permutations(revision)
+    _validate_direct_contrast(revision)
+    frozen_hash = scientific_settings_hash(revision)
+    if frozen_hash != FROZEN_SCIENTIFIC_SETTINGS_SHA256:
+        raise RevisionConfigError(
+            "Scientific settings differ from the frozen protocol "
+            f"(expected {FROZEN_SCIENTIFIC_SETTINGS_SHA256}, got {frozen_hash})."
+        )
+
+
+def _validate_time_windows(revision: Mapping[str, Any]) -> None:
+    start = float(_value(revision, "eeg_time.confirmatory_pre_onset_window_s.start"))
+    end = float(_value(revision, "eeg_time.confirmatory_pre_onset_window_s.end"))
+    inclusive = bool(
+        _value(revision, "eeg_time.confirmatory_pre_onset_window_s.end_inclusive")
+    )
+    if start >= end:
+        raise RevisionConfigError("Confirmatory time interval must have start < end.")
+    if end > 0 or (math.isclose(end, 0.0) and inclusive):
+        raise RevisionConfigError(
+            "Confirmatory time interval must not contain any sample with t >= 0."
+        )
+    extraction_start = float(_value(revision, "eeg_time.extraction_window_s.start"))
+    extraction_end = float(_value(revision, "eeg_time.extraction_window_s.end"))
+    if start < extraction_start or end > extraction_end:
+        raise RevisionConfigError(
+            "Confirmatory interval must be contained within the extraction interval."
+        )
+    sfreq = float(_value(revision, "paths.continuous_input_sampling_hz"))
+    expected_samples = int(
+        _value(
+            revision,
+            "eeg_time.confirmatory_pre_onset_window_s.expected_samples_at_64_hz",
+        )
+    )
+    calculated_samples = int(round((end - start) * sfreq))
+    if calculated_samples != expected_samples:
+        raise RevisionConfigError(
+            f"Confirmatory interval implies {calculated_samples} samples, not the frozen {expected_samples}."
+        )
+
+
+def _validate_epoch_variants(revision: Mapping[str, Any]) -> None:
+    variants = _value(revision, "epoch_variants.variants")
+    if not isinstance(variants, Mapping) or set(variants) != FROZEN_VARIANTS:
+        raise RevisionConfigError(
+            f"Epoch variants must be exactly {sorted(FROZEN_VARIANTS)}; got {sorted(variants) if isinstance(variants, Mapping) else variants!r}."
+        )
+    if variants["primary_no_epoch_correction"]["baseline"] is not None:
+        raise RevisionConfigError(
+            "Primary revised preprocessing must not apply baseline correction."
+        )
+    if variants["primary_no_epoch_correction"]["detrend"] is not None:
+        raise RevisionConfigError(
+            "Primary revised preprocessing must not apply epoch-wise detrending."
+        )
+
+    for variant_id, settings in variants.items():
+        if variant_id == "legacy_whole_epoch_correction":
+            if settings.get("definitive") is not False:
+                raise RevisionConfigError(
+                    "Legacy whole-epoch correction must be non-definitive."
+                )
+            continue
+        baseline = settings.get("baseline")
+        if baseline is not None:
+            end = float(baseline["end_s"])
+            inclusive = bool(baseline["end_inclusive"])
+            if end > 0 or (math.isclose(end, 0.0) and inclusive):
+                raise RevisionConfigError(
+                    f"Revised variant {variant_id} uses post-onset baseline information."
+                )
+        detrend = settings.get("detrend")
+        if detrend is not None:
+            if detrend.get("fit_time_expression") != "t < 0":
+                raise RevisionConfigError(
+                    f"Revised variant {variant_id} must fit its trend using only t < 0."
+                )
+            if detrend.get("prohibit_fit_information_at_or_after_onset") is not True:
+                raise RevisionConfigError(
+                    f"Revised variant {variant_id} does not prohibit post-onset trend fitting."
+                )
+        if settings.get("confirmatory_time_expression") != "t < 0":
+            raise RevisionConfigError(
+                f"Revised variant {variant_id} must restrict confirmatory inference to t < 0."
+            )
+
+
+def _validate_permutations(revision: Mapping[str, Any]) -> None:
+    inference = _value(revision, "inference")
+    if inference["method"] != "reduced_model_freedman_lane_equivalent":
+        raise RevisionConfigError(
+            "Inference must use the frozen nuisance-aware reduced-model construction."
+        )
+    kind = str(_value(revision, "inference.permutation_scheme.kind"))
+    if "shuffle" in kind and "circular_shift" not in kind:
+        raise RevisionConfigError(
+            "Unrestricted individual-trial shuffling is prohibited."
+        )
+    if kind != "circular_shift_reduced_model_residuals":
+        raise RevisionConfigError(
+            "Definitive inference must use the frozen constrained residual-shift target."
+        )
+    stages = inference["permutation_stages"]
+    if set(stages) != set(PERMUTATION_LEVELS):
+        raise RevisionConfigError(
+            f"Permutation stages must be exactly {PERMUTATION_LEVELS}."
+        )
+    all_seeds: list[int] = []
+    for level in PERMUTATION_LEVELS:
+        stage = stages[level]
+        count = stage["n_permutations"]
+        if isinstance(count, bool) or not isinstance(count, int):
+            raise RevisionConfigError(
+                f"Permutation count for {level} must be an integer."
+            )
+        if count != PERMUTATION_COUNTS[level]:
+            qualifier = "at least " if level == "definitive" else "exactly "
+            raise RevisionConfigError(
+                f"Permutation count for {level} must be {qualifier}{PERMUTATION_COUNTS[level]}; got {count}."
+            )
+        seeds = stage["seeds"]
+        if set(seeds) != set(SEED_CONTRASTS):
+            raise RevisionConfigError(
+                f"Seed keys for {level} do not match the frozen contrasts."
+            )
+        namespace = int(stage["seed_namespace"])
+        for offset, contrast in enumerate(SEED_CONTRASTS, start=1):
+            seed = seeds[contrast]
+            if (
+                isinstance(seed, bool)
+                or not isinstance(seed, int)
+                or seed != namespace * 10 + offset
+            ):
+                raise RevisionConfigError(
+                    f"Invalid frozen seed for {level}.{contrast}: {seed!r}."
+                )
+            all_seeds.append(seed)
+    if len(all_seeds) != len(set(all_seeds)):
+        raise RevisionConfigError(
+            "All permutation seeds must be unique across stages and contrasts."
+        )
+
+
+def _validate_direct_contrast(revision: Mapping[str, Any]) -> None:
+    _require_equal(
+        revision, "direct_contrast.mean_rate", "(self_rate_z + other_rate_z) / 2"
+    )
+    _require_equal(
+        revision, "direct_contrast.difference_rate", "(self_rate_z - other_rate_z) / 2"
+    )
+    _require_equal(
+        revision,
+        "direct_contrast.coefficient_identity",
+        "beta_difference_rate = beta_self_rate - beta_other_rate",
+    )
+    _require_equal(revision, "direct_contrast.require_algebraic_verification", True)
+    _require_equal(
+        revision,
+        "direct_contrast.require_synthetic_unit_test_before_scientific_fit",
+        True,
+    )

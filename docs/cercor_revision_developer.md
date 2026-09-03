@@ -1,0 +1,122 @@
+# Cerebral Cortex revision infrastructure
+
+This page documents the safety and provenance API for future revision commands. Scientific choices remain defined only in the [frozen analysis protocol](cercor_revision_analysis_protocol_2026-09-03.md) and its companion `config/cercor_revision_2026.yaml`.
+
+## Load the frozen configuration
+
+Future Python commands must use the dedicated API rather than the legacy modular loader:
+
+```python
+from rate.revision import load_cercor_revision_config
+
+config = load_cercor_revision_config("config/cercor_revision_2026.yaml")
+```
+
+The loader checks the complete frozen field/type structure, applies semantic validation to sample counts, event rules, time windows, correction variants, permutation design, seeds, and direct-contrast settings, and verifies one fingerprint covering all frozen scientific settings. Operational implementation-status fields and the machine-specific revision output root are excluded from that scientific fingerprint. Missing, unknown, mistyped, contradictory, or scientifically changed settings raise `RevisionConfigError` before an analysis can start.
+
+The configuration SHA-256 is computed from deterministic canonical JSON. The complete configuration snapshot and hash belong in every run manifest.
+
+## Plan protected paths
+
+Construct a `RevisionRunSpec` and call `plan_revision_run` before reading scientific arrays or fitting a model:
+
+```python
+from pathlib import Path
+
+from rate.revision import RevisionRunSpec, RunLevel, plan_revision_run
+
+spec = RevisionRunSpec(
+    analysis_name="eeg_primary",
+    preprocessing_variant="primary_no_epoch_correction",
+    sample_id="common_case",
+    model_or_contrast_id="self_rate",
+    permutation_level=RunLevel.DEVELOPMENT,
+)
+plan = plan_revision_run(
+    config=config,
+    spec=spec,
+    repository_root=Path.cwd(),
+    input_paths=[config.source_path],
+    output_names=["sensor_time_statistics.npy"],
+)
+plan.require_safe()
+```
+
+The run identity includes analysis, preprocessing variant, sample/subset, model or contrast, reporting level, configuration hash, and a hash of those dimensions. Planned filenames repeat that identity. Paths are normalized beneath the configured `cercor_revision_2026` root; absolute substitution, `..`, symlink escape, generic output names, and existing destinations are rejected. There is no force-overwrite bypass.
+
+Development outputs live beneath `development_only/`; intermediate and definitive outputs have separate directories. A smoke/development artifact therefore cannot occupy a reportable path.
+
+## Initialise and finalise a manifest
+
+After a safe plan, build the initial payload with `base_manifest_payload`, supplying `ScientificRunMetadata`, the exact command/arguments, and the plan’s validations. Start `RevisionManifestSession` immediately before scientific execution:
+
+```python
+from rate.revision import (
+    RevisionManifestSession,
+    ScientificRunMetadata,
+    base_manifest_payload,
+)
+
+scientific = ScientificRunMetadata(
+    ordered_event_ids_sha256="...",
+    total_trials=4747,
+    participants=30,
+    dyads=15,
+    model_formula="~ self_rate + latency + duration_s + time_within_run + run",
+    null_or_reduced_formula="~ latency + duration_s + time_within_run + run",
+    fixed_effects=("self_rate", "latency", "duration_s", "time_within_run", "run"),
+    random_effects=("subject_id random intercept approximation",),
+    predictor_scaling={"method": "pooled_z_score", "ddof": 0},
+    permutation_method="circular_shift_reduced_model_residuals",
+    exchangeability_blocks=("subject_id", "run"),
+    permutation_count=25,
+    random_seed=2026090311,
+    sensor_adjacency_identity="pending-development-verification",
+)
+payload = base_manifest_payload(
+    config=config,
+    run_spec=spec,
+    run_identity=plan.run_identity,
+    git_state=plan.git_state,
+    input_identities=plan.input_identities,
+    planned_outputs=plan.output_paths,
+    command="rate future-command",
+    arguments=[],
+    working_directory=Path.cwd(),
+    scientific=scientific,
+    validation_checks=plan.validation_checks,
+    validation_failures=plan.failures,
+    warnings=plan.warnings,
+)
+
+with RevisionManifestSession(plan.manifest_path, payload):
+    # The future command writes every plan.output_paths artifact here.
+    # Completion fails if any planned output is absent.
+    pass
+```
+
+The initial `running` manifest is written atomically and remains visibly incomplete if the process is killed. Normal completion first identifies every planned output, then atomically replaces the manifest with `status: success` and `complete: true`. Completion fails if a planned output is absent. Exceptions produce `failure`; keyboard interruption and process-exit exceptions produce `interrupted`. Both remain `complete: false`.
+
+A definitive session refuses to start unless the worktree is clean, the branch is `revision/cercor-major-2026`, required inputs exist, scientific fields are populated, at least 5,000 permutations are planned for inference, and all validations pass. An existing manifest or scientific output also blocks execution.
+
+Large inputs up to 512 MiB are SHA-256 hashed automatically, as are critical text/tabular/configuration formats regardless of size. Larger binary EEG inputs use an explicitly labelled `metadata_only` identity containing canonical path, size, and nanosecond modification time. Call `identify_input(path, force_hash=True)` when a streaming cryptographic hash is required for a large input.
+
+## Dry-run validation
+
+This command validates and prints the resolved plan without creating a manifest, directory, or scientific output:
+
+```bash
+PYTHONPATH=src python -m rate.cli.main cercor-revision-dry-run \
+  --config config/cercor_revision_2026.yaml \
+  --analysis-name eeg-primary \
+  --variant primary_no_epoch_correction \
+  --sample-id common_case \
+  --model-id self_rate \
+  --level development \
+  --input config/cercor_revision_2026.yaml \
+  --output-name sensor_time_statistics.npy
+```
+
+The JSON display includes the complete resolved configuration, configuration hash, Git state, deterministic identity, input identities, protected outputs, manifest path, reporting level, warnings, and failures. Development mode permits a dirty tree but records a conspicuous warning. Definitive mode fails closed on a dirty/wrong-branch state or while the constrained permutation backend remains unverified.
+
+This infrastructure does not register a Snakemake scientific target, extract epochs, generate an event table, or write beneath the legacy output namespace.

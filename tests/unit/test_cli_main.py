@@ -8,10 +8,13 @@ from rate.cli.main import build_arg_parser
 
 def test_build_arg_parser_registers_mass_univariate_commands() -> None:
     parser = build_arg_parser()
-    subparsers_action = next(action for action in parser._actions if getattr(action, "choices", None))
+    subparsers_action = next(
+        action for action in parser._actions if getattr(action, "choices", None)
+    )
     commands = set(subparsers_action.choices)
 
     assert "dataset-index" in commands
+    assert "cercor-revision-dry-run" in commands
     assert "build-events" in commands
     assert "preprocess-subject" in commands
     assert "epoch-subject" in commands
