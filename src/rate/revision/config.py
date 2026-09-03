@@ -19,10 +19,10 @@ DEFAULT_REVISION_CONFIG_PATH = Path("config/cercor_revision_2026.yaml")
 # are intentionally excluded: semantic constraints below provide useful errors,
 # while this fingerprint catches missing, unknown, and mistyped fields everywhere.
 FROZEN_STRUCTURE_SHA256 = (
-    "a6cd65524905df798c6476dcac8bc5e6df4393096968910315eb8061f076e46a"
+    "092e8f77014260c69f89e28c10eeb7a936a975e9ff13bf565ace1ec944863eff"
 )
 FROZEN_SCIENTIFIC_SETTINGS_SHA256 = (
-    "67ecd19d534798c86c03c978b6c6f3d392cd86b570a66460fcef4202e03843f3"
+    "af9b32fdee4ab44c73a8da9c0608722dbba19f415ea444b279ba585a367051b3"
 )
 
 FROZEN_VARIANTS = {
@@ -262,6 +262,7 @@ def _validate_scientific_invariants(revision: Mapping[str, Any]) -> None:
     _validate_epoch_variants(revision)
     _validate_permutations(revision)
     _validate_direct_contrast(revision)
+    _validate_local_specificity(revision)
     frozen_hash = scientific_settings_hash(revision)
     if frozen_hash != FROZEN_SCIENTIFIC_SETTINGS_SHA256:
         raise RevisionConfigError(
@@ -422,3 +423,30 @@ def _validate_direct_contrast(revision: Mapping[str, Any]) -> None:
         "direct_contrast.require_synthetic_unit_test_before_scientific_fit",
         True,
     )
+
+
+def _validate_local_specificity(revision: Mapping[str, Any]) -> None:
+    expected = {
+        "behavioural.local_specificity.amendment.date": "2026-09-03",
+        "behavioural.local_specificity.amendment.timing": "before_examining_revised_scientific_results",
+        "behavioural.local_specificity.partner_pool": "same_partner_speaker_dyad_task_run_canonical_eligible_partner_ipus",
+        "behavioural.local_specificity.sequence_order_by": [
+            "partner_onset",
+            "partner_offset",
+            "stable_annotation_or_event_id",
+        ],
+        "behavioural.local_specificity.selected_adjacent_anchor": "selected_partner_ipu_identifier",
+        "behavioural.local_specificity.selection": "immediately_preceding_eligible_ipu_in_partner_sequence",
+        "behavioural.local_specificity.never_cross_boundaries": [
+            "partner_speaker",
+            "dyad_id",
+            "task",
+            "run",
+        ],
+        "behavioural.local_specificity.never_reuse_selected_adjacent_ipu": True,
+        "behavioural.local_specificity.additional_time_window_s": None,
+        "behavioural.local_specificity.require_candidate_offset_strictly_before_self_onset": True,
+        "behavioural.local_specificity.timing_violation_action": "mark_unavailable_and_report",
+    }
+    for path, value in expected.items():
+        _require_equal(revision, path, value)

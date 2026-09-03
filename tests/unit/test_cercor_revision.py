@@ -117,6 +117,15 @@ def test_loads_frozen_revision_configuration() -> None:
     config = load_cercor_revision_config(FROZEN_CONFIG)
 
     assert config.revision["population"]["common_case"]["observations"] == 4747
+    local_specificity = config.revision["behavioural"]["local_specificity"]
+    assert (
+        local_specificity["selection"]
+        == "immediately_preceding_eligible_ipu_in_partner_sequence"
+    )
+    assert (
+        local_specificity["require_candidate_offset_strictly_before_self_onset"] is True
+    )
+    assert local_specificity["additional_time_window_s"] is None
     assert (
         config.revision["inference"]["permutation_stages"]["definitive"][
             "n_permutations"
@@ -124,6 +133,15 @@ def test_loads_frozen_revision_configuration() -> None:
         == 5000
     )
     assert len(config.config_hash) == 64
+
+
+def test_lag2_timing_safeguard_cannot_be_disabled(tmp_path: Path) -> None:
+    def mutate(payload: dict) -> None:
+        local = payload["cercor_revision_2026"]["behavioural"]["local_specificity"]
+        local["require_candidate_offset_strictly_before_self_onset"] = False
+
+    with pytest.raises(RevisionConfigError, match="strictly_before_self_onset"):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
 
 
 def test_missing_required_field_is_rejected(tmp_path: Path) -> None:

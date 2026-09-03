@@ -131,7 +131,13 @@ The fixed-effect test may not be interpreted without reporting convergence, grad
 
 ### Prespecified local-specificity control
 
-For each response event, consider all valid positive-duration partner annotation IPUs in the same dyad, task, and run that meet the canonical 0.300-s and three-syllable thresholds and end strictly before self onset. Sort them by offset, then onset, then stable annotation/event identifier. `other_rate_lag2` is the rate of the second-most-recent completed eligible partner IPU. This definition is frozen before examining its association with self rate.
+#### Amendment — 2026-09-03
+
+This definition was amended before examining any revised scientific result. The reviewer requested a non-adjacent partner-IPU control. The earlier completion-ranked definition selected the second-most-recent completed IPU, which changed the effective sequence lag for trials whose selected adjacent partner IPU overlapped self onset. The amended definition below maintains one consistent sequence-relative lag for all trials.
+
+For each response event, locate its selected adjacent partner IPU. Within the same partner speaker, dyad, task, and run, order all partner IPUs meeting the canonical 0.300-s and three-syllable thresholds by onset, then offset, then stable annotation/event identifier. `other_rate_lag2` is the rate of the eligible partner IPU immediately preceding the selected adjacent IPU in that ordered partner sequence. The search never crosses speaker, dyad, task, or run boundaries, never reuses the selected adjacent IPU, and imposes no additional plus-or-minus-one-second window on the lag-2 candidate.
+
+The candidate must end strictly before self onset. If the sequence predecessor does not satisfy `lag2_partner_offset < self_onset`, `other_rate_lag2` is unavailable for that trial and the violation is recorded rather than silently accepted. Availability, missingness, and predecessor-timing violations are reported overall and by selected-event latency class. A predictor-only audit compares the identifiers selected by the earlier and amended algorithms without fitting a model or inspecting an outcome association.
 
 This control uses only common-case rows with a defined `other_rate_lag2`; its event IDs and attrition are recorded before outcome fitting. Construct within- and between-participant components for `other_rate_lag2` using the same centering rules as above. The full specificity model contains immediate `other_rate_within` and `other_rate_between`, lag-2 within and between terms, the same nuisance covariates, and the maximally supported prespecified random structure. Test the immediate `other_rate_within` term against an otherwise identical reduced model. This tests whether immediate local partner rate explains self rate beyond a non-adjacent completed partner IPU.
 

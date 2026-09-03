@@ -241,11 +241,24 @@ cercor_revision_2026:
       - "participant_intercept_plus_dyad_intercept"
       - "participant_intercept_only_if_dyad_variance_is_at_boundary"
     local_specificity:
-      partner_pool: "same_dyad_task_run_canonical_eligible_partner_ipus_ending_strictly_before_self_onset"
+      amendment:
+        date: "2026-09-03"
+        timing: "before_examining_revised_scientific_results"
+        reviewer_request: "non_adjacent_partner_ipu_control"
+        reason: "completion_rank_changed_effective_sequence_lag_for_overlapping_trials"
+        objective: "consistent_sequence_relative_lag"
+      partner_pool: "same_partner_speaker_dyad_task_run_canonical_eligible_partner_ipus"
       canonical_minimum_duration_s: 0.300
       canonical_minimum_syllables: 3
-      order_by: ["partner_offset", "partner_onset", "stable_annotation_or_event_id"]
-      predictor: "rate_of_second_most_recent_completed_eligible_partner_ipu"
+      sequence_order_by: ["partner_onset", "partner_offset", "stable_annotation_or_event_id"]
+      selected_adjacent_anchor: "selected_partner_ipu_identifier"
+      selection: "immediately_preceding_eligible_ipu_in_partner_sequence"
+      never_cross_boundaries: ["partner_speaker", "dyad_id", "task", "run"]
+      never_reuse_selected_adjacent_ipu: true
+      additional_time_window_s: null
+      require_candidate_offset_strictly_before_self_onset: true
+      timing_violation_action: "mark_unavailable_and_report"
+      predictor: "rate_of_sequence_predecessor_if_completed_before_self_onset"
       predictor_name: "other_rate_lag2"
       missing_lag2_action: "exclude_from_local_specificity_control_only_and_report_event_ids_and_attrition"
       centering: "same_within_between_rules_as_immediate_other_rate"
