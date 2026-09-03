@@ -19,10 +19,10 @@ DEFAULT_REVISION_CONFIG_PATH = Path("config/cercor_revision_2026.yaml")
 # are intentionally excluded: semantic constraints below provide useful errors,
 # while this fingerprint catches missing, unknown, and mistyped fields everywhere.
 FROZEN_STRUCTURE_SHA256 = (
-    "092e8f77014260c69f89e28c10eeb7a936a975e9ff13bf565ace1ec944863eff"
+    "dd2b862e0857c6de8075772d0f4471f01bc0f0c5d61cf4fd0b241d8e99650830"
 )
 FROZEN_SCIENTIFIC_SETTINGS_SHA256 = (
-    "af9b32fdee4ab44c73a8da9c0608722dbba19f415ea444b279ba585a367051b3"
+    "4473a897113edb2bc88faa325bf09cc61213cd0f9af7d79a48589b14648970a6"
 )
 
 FROZEN_VARIANTS = {
@@ -363,6 +363,41 @@ def _validate_permutations(revision: Mapping[str, Any]) -> None:
     if kind != "circular_shift_reduced_model_residuals":
         raise RevisionConfigError(
             "Definitive inference must use the frozen constrained residual-shift target."
+        )
+    scheme = inference["permutation_scheme"]
+    expected_scheme_values = {
+        "group_by": ["subject_id", "run"],
+        "order_by": ["self_ipu_onset", "event_id"],
+        "offset_sampling.distribution": "uniform_discrete",
+        "offset_sampling.support": "0_to_n_events_in_group_minus_1_inclusive",
+        "offset_sampling.applies_to": "groups_with_more_than_one_event",
+        "groups_with_fewer_than_two_events": "retain_fixed_and_report_count",
+        "individual_movable_blocks_may_receive_zero": True,
+        "exclude_only_global_identity": True,
+        "unique_global_schedules_within_run": True,
+        "duplicate_schedule_action": "deterministic_redraw",
+        "transformation_space": "direct_product_of_within_block_cyclic_groups",
+        "one_shift_for_all_features_of_event": True,
+        "preserve_neighbor_order": True,
+        "preserve_overlapping_epoch_relationships": True,
+        "preserve_rows_and_sample_size": True,
+        "prohibit_missingness_changes": True,
+        "prohibit_ordinary_trial_shuffle_fallback": True,
+        "schedule_independent_of": [
+            "eeg_values",
+            "predictor_values",
+            "preprocessing_variant",
+            "observed_statistics",
+        ],
+    }
+    for path, expected in expected_scheme_values.items():
+        _require_equal(scheme, path, expected)
+    amendment = scheme["amendment"]
+    if amendment["date"] != "2026-09-03" or amendment["timing"] != (
+        "before_any_revised_scientific_model_or_result_was_inspected"
+    ):
+        raise RevisionConfigError(
+            "The circular-shift amendment record is missing or inconsistent."
         )
     stages = inference["permutation_stages"]
     if set(stages) != set(PERMUTATION_LEVELS):

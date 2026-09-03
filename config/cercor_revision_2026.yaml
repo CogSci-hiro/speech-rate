@@ -123,17 +123,35 @@ cercor_revision_2026:
       kind: "circular_shift_reduced_model_residuals"
       group_by: ["subject_id", "run"]
       order_by: ["self_ipu_onset", "event_id"]
-      admissible_shift_rule:
-        minimum: "ceil(n_events_in_group / 4)"
-        maximum: "floor(3 * n_events_in_group / 4)"
-        exclude_zero_modulo_n: true
+      amendment:
+        date: "2026-09-03"
+        timing: "before_any_revised_scientific_model_or_result_was_inspected"
+        backend_review_finding: "middle_half_restriction_not_closed_under_composition_and_not_complete_cyclic_transformation_group"
+        rationale: "uniform_direct_product_sampling_has_clearer_randomization_test_interpretation"
+        zero_shift_reason: "individual_zero_shifts_required_for_uniform_group_sampling"
+        global_identity_reason: "represented_by_separately_calculated_observed_statistic_not_counted_as_permutation"
+        motivation: "methodological_not_motivated_by_observed_scientific_results"
+      offset_sampling:
+        distribution: "uniform_discrete"
+        support: "0_to_n_events_in_group_minus_1_inclusive"
+        applies_to: "groups_with_more_than_one_event"
       groups_with_fewer_than_two_events: "retain_fixed_and_report_count"
+      individual_movable_blocks_may_receive_zero: true
+      exclude_only_global_identity: true
+      unique_global_schedules_within_run: true
+      duplicate_schedule_action: "deterministic_redraw"
+      transformation_space: "direct_product_of_within_block_cyclic_groups"
       one_shift_for_all_features_of_event: true
       preserve_neighbor_order: true
       preserve_overlapping_epoch_relationships: true
       preserve_rows_and_sample_size: true
       prohibit_missingness_changes: true
       prohibit_ordinary_trial_shuffle_fallback: true
+      schedule_independent_of:
+        - "eeg_values"
+        - "predictor_values"
+        - "preprocessing_variant"
+        - "observed_statistics"
     reduced_model_construction:
       permuted_outcome: "reduced_model_fitted_values + circularly_shifted_reduced_model_residuals"
       preserve_nuisance_fitted_values: true

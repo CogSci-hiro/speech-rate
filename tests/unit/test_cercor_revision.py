@@ -222,6 +222,53 @@ def test_unrestricted_trial_permutation_is_rejected(tmp_path: Path) -> None:
         load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
 
 
+def test_uniform_complete_cyclic_shift_rule_is_frozen() -> None:
+    config = load_cercor_revision_config(FROZEN_CONFIG)
+    scheme = config.revision["inference"]["permutation_scheme"]
+
+    assert scheme["offset_sampling"] == {
+        "distribution": "uniform_discrete",
+        "support": "0_to_n_events_in_group_minus_1_inclusive",
+        "applies_to": "groups_with_more_than_one_event",
+    }
+    assert scheme["individual_movable_blocks_may_receive_zero"] is True
+    assert scheme["exclude_only_global_identity"] is True
+    assert scheme["unique_global_schedules_within_run"] is True
+    assert scheme["duplicate_schedule_action"] == "deterministic_redraw"
+    assert (
+        scheme["transformation_space"] == "direct_product_of_within_block_cyclic_groups"
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "replacement"),
+    [
+        ("individual_movable_blocks_may_receive_zero", False),
+        ("exclude_only_global_identity", False),
+        ("unique_global_schedules_within_run", False),
+        ("transformation_space", "middle_half_offsets"),
+    ],
+)
+def test_cyclic_shift_safeguards_cannot_change(
+    tmp_path: Path, field: str, replacement: object
+) -> None:
+    def mutate(payload: dict) -> None:
+        scheme = payload["cercor_revision_2026"]["inference"]["permutation_scheme"]
+        scheme[field] = replacement
+
+    with pytest.raises(RevisionConfigError, match=field):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
+
+
+def test_middle_half_shift_rule_is_no_longer_accepted(tmp_path: Path) -> None:
+    def mutate(payload: dict) -> None:
+        scheme = payload["cercor_revision_2026"]["inference"]["permutation_scheme"]
+        scheme["offset_sampling"]["support"] = "middle_half_nonzero_offsets"
+
+    with pytest.raises(RevisionConfigError, match="offset_sampling.support"):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
+
+
 def test_silent_common_sample_change_is_rejected(tmp_path: Path) -> None:
     def mutate(payload: dict) -> None:
         payload["cercor_revision_2026"]["population"]["common_case"]["observations"] = (

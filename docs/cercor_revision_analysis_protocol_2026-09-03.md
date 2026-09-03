@@ -74,7 +74,31 @@ Primary coefficient, nested, direct-contrast, and prespecified control tests mus
 
 The implementation target is a nuisance-aware reduced-model/Freedman-Lane-style procedure. For each tested coefficient or block, fit the reduced model, retain its fitted values, and circularly shift the complete event-level residual vectors within participant by run. Events are ordered by `self_ipu_onset`, with `event_id` as the deterministic tie-breaker. One shift is drawn independently for each participant-run and permutation, but that run-specific shift is applied identically to all sensor-time features of an event. This preserves local ordering and ensures overlapping epochs are not shuffled independently.
 
-For a participant-run with `n` selected events, admissible shifts are integer offsets `k` satisfying `ceil(n/4) <= k <= floor(3n/4)`, excluding `k = 0` modulo `n`. This middle-half rule prevents near-identity shifts. If a participant-run has fewer than two selected events, its residual row remains fixed; implementation must record the number of such groups and verify that this does not invalidate the test. No row may move between participants or runs.
+#### Amendment — 2026-09-03
+
+This rule was amended before any revised scientific model was fit or revised scientific
+result was inspected. Backend review identified that the earlier middle-half shift
+restriction is not closed under composition and does not form the complete cyclic
+transformation group. Uniform sampling over the direct product of the within-block
+cyclic groups provides the clearer randomization-test interpretation. Allowing zero
+shifts in individual blocks is necessary for uniform group sampling. The globally
+unchanged transformation remains represented by the separately calculated observed
+statistic and is not counted as a permutation. This methodological change was not
+motivated by observed scientific results.
+
+For a participant-run with `n > 1` selected events, sample the circular offset
+uniformly from the complete set `0, ..., n-1`. Individual movable blocks may receive
+offset zero. A participant-run with one event remains fixed and is explicitly
+recorded. Exclude only the globally unchanged transformation in which every movable
+block receives offset zero. Global schedules must be unique within a permutation run;
+detected duplicates are redrawn deterministically from the seeded generator. No row
+may move between participants or runs.
+
+The resulting transformation space is the direct product of the within-block cyclic
+groups with the global identity removed from the counted permutation schedule. The
+schedule depends only on the configured seed and canonical row/block identity; it
+must not depend on EEG values, predictor values, preprocessing variant, or observed
+statistics.
 
 Permuted outcomes are constructed by adding the shifted residual vector to the corresponding reduced-model fitted value. The same ordered selected rows, design matrix, nuisance fit, missingness mask, and sample size are used in every null iteration. The implementation must fail closed if an iteration changes row identity, introduces a non-finite value, changes effective N, shifts individual sensor-time features separately, or violates the participant-run grouping.
 
