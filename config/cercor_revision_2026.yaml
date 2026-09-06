@@ -423,6 +423,61 @@ cercor_revision_2026:
       tested_predictor: "self_rate"
       statistic: "partial_t_for_standardized_self_rate"
       eeg_units: "volts"
+      numerical_fitting:
+        amendment:
+          date: "2026-09-06"
+          trigger: "one_reproducible_reduced_model_feature_nonconvergence_in_original_volt_scale_fit"
+          timing: "before_any_focal_full_model_tfce_or_permutation_result_was_available"
+          result_informed: false
+          scientific_model_and_inferential_procedure_unchanged: true
+        response_scaling:
+          input_unit: "volts"
+          fitting_unit: "microvolts"
+          output_unit: "volts"
+          scale_factor: 1000000.0
+          apply_before_every_model_fit: true
+          apply_to_observed_and_reconstructed_permutation_responses: true
+          convert_back_to_volts:
+            - "beta"
+            - "standard_error"
+            - "fitted_values"
+            - "residuals"
+          scale_invariant_outputs:
+            - "t"
+            - "tfce"
+            - "corrected_p"
+          source_eeg_and_event_hashes_unchanged: true
+        optimizer:
+          reml: true
+          sequence: ["lbfgs", "bfgs", "cg"]
+          maxiter: 2000
+          disp: false
+          full_output: true
+          square_root_covariance_parameterization: true
+          warm_start_next_from_previous_final_parameters: true
+          stop_at_first_convergence: true
+          choice_independent_of_focal_effect: true
+          all_optimizer_failure_action: "fail_entire_gate"
+        diagnostics:
+          record_every_attempt: true
+          record:
+            - "optimizer"
+            - "convergence_status"
+            - "iteration_history"
+            - "warnings"
+            - "final_selected_optimizer"
+            - "random_intercept_variance_microvolts_squared"
+            - "residual_variance_microvolts_squared"
+            - "scale_invariant_icc"
+            - "covariance_singularity"
+            - "hessian_diagnostics"
+          raw_library_boundary_warning_label: "unit_dependent_absolute_covariance_threshold"
+          boundary_warning_action: "diagnostic_only"
+          hard_failures:
+            - "all_optimizers_nonconverged"
+            - "non_finite_results"
+            - "failed_reconstruction"
+            - "unusable_covariance"
       map_representation:
         shape: [64, 128]
         axis_order: ["channel", "time"]
@@ -560,6 +615,7 @@ cercor_revision_2026:
       - "model_formula"
       - "reduced_or_null_formula"
       - "predictor_scaling_parameters_and_population"
+      - "response_units_scale_factor_optimizer_attempts_and_boundary_diagnostics"
       - "epoch_variant_and_time_masks"
       - "permutation_scheme_count_seed_and_adjacency"
       - "software_python_r_and_package_versions"

@@ -239,6 +239,45 @@ independently of EEG results. The TFCE powers follow the canonical TFCE definiti
 and step `0.2` was chosen prospectively to match the validated backend. No choice in
 this amendment was informed by study EEG results.
 
+### EEG numerical-fitting amendment — 2026-09-06
+
+The original frozen reduced-model fit in volts produced one reproducible numerical
+nonconvergence among the 8,192 sensor-by-time features. No focal full-model, TFCE,
+or permutation result was available when this controlled amendment was specified.
+Statsmodels' raw boundary warning compares a covariance against the absolute
+threshold `0.01`; it was therefore uninformative when covariance was expressed in
+volts squared and must not be interpreted as evidence that participant variance is
+scientifically negligible. This amendment is numerical only and was not informed
+by a focal scientific result. Event selection, predictors, formulas, random
+effects, permutation mappings, TFCE settings, and decision rules remain unchanged.
+
+The saved EEG input remains identified and hashed in volts. Immediately before
+every reduced or full model fit, multiply the complete response by exactly `1e6`
+and fit internally in microvolts. Apply the same conversion to the observed
+response and every fitted-value-plus-shifted-residual permutation reconstruction.
+Convert beta, standard error, fitted values, and residuals back to volts wherever
+the existing output contract requires volts. Do not rescale t statistics, TFCE
+values, or corrected p-values.
+
+Each feature uses REML with the existing square-root covariance parameterization
+and the deterministic optimizer sequence `lbfgs`, `bfgs`, then `cg`. Each attempt
+uses `maxiter = 2000`, `disp = false`, and `full_output = true`. Stop at the first
+converged optimizer; otherwise pass the preceding attempt's final parameters to the
+next optimizer following Statsmodels' sequential-optimizer path. Record every
+attempt, its convergence status, iteration history and warnings, and the final
+selected optimizer. Optimizer choice must not depend on coefficient magnitude,
+significance, or the focal effect. If all three optimizers fail for any feature,
+the entire gate fails as before.
+
+For boundary assessment, record random-intercept and residual variances in
+microvolts squared and the scale-invariant ICC,
+`random_variance / (random_variance + residual_variance)`, together with covariance
+singularity and Hessian diagnostics. Count Statsmodels' raw boundary warnings but
+label them as unit-dependent. Boundary warnings alone are diagnostic. Optimizer
+nonconvergence, non-finite results, failed reconstruction, or unusable covariance
+remain hard failures. No OLS fallback, random-intercept removal, feature dropping,
+statistic interpolation, or formula change is permitted.
+
 At every channel and negative-time sample, the primary full model is:
 
 ```text
@@ -258,8 +297,9 @@ IPU's duration in seconds; `latency` is partner-offset-to-self-onset latency in
 seconds, retaining negative values; and `time_within_run` and numeric `run` retain
 their frozen definitions. All fixed continuous predictors use pooled `ddof=0`
 standardisation over the 4,747-row common sample; numeric `run` remains
-unstandardised. EEG remains in volts. The model uses the documented participant
-random-intercept lmeEEG approximation, and the tested statistic is the partial t
+unstandardised. EEG remains stored and reported in volts and is fit internally in
+microvolts under the numerical-fitting amendment. The model uses the documented
+participant random-intercept lmeEEG approximation, and the tested statistic is the partial t
 statistic for standardised `self_rate`. The duration-omitted sensitivity is not part
 of this step.
 

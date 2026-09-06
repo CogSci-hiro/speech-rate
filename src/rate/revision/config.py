@@ -19,10 +19,10 @@ DEFAULT_REVISION_CONFIG_PATH = Path("config/cercor_revision_2026.yaml")
 # are intentionally excluded: semantic constraints below provide useful errors,
 # while this fingerprint catches missing, unknown, and mistyped fields everywhere.
 FROZEN_STRUCTURE_SHA256 = (
-    "e5532064b38fe0ba8c6669eaa9e3fb375ff075d21a2913bf76489b5b49c382b7"
+    "4a222d4311b487c9ca353048cfa1eabf643284e322f338d56d8d187812e83902"
 )
 FROZEN_SCIENTIFIC_SETTINGS_SHA256 = (
-    "e2260bcf6e87c62a08046f41d96ec1550ecc9644b21c1b83837fd68dab26d463"
+    "90a88e8b2b12572f1705b833c5f08e10167586da1b06a13017c569574cfbcc47"
 )
 
 FROZEN_VARIANTS = {
@@ -491,6 +491,31 @@ def _validate_self_rate_eeg_inference(revision: Mapping[str, Any]) -> None:
         "eeg_models.self_rate_primary.tested_predictor": "self_rate",
         "eeg_models.self_rate_primary.statistic": "partial_t_for_standardized_self_rate",
         "eeg_models.self_rate_primary.eeg_units": "volts",
+        "eeg_models.self_rate_primary.numerical_fitting.amendment.date": "2026-09-06",
+        "eeg_models.self_rate_primary.numerical_fitting.amendment.trigger": "one_reproducible_reduced_model_feature_nonconvergence_in_original_volt_scale_fit",
+        "eeg_models.self_rate_primary.numerical_fitting.amendment.timing": "before_any_focal_full_model_tfce_or_permutation_result_was_available",
+        "eeg_models.self_rate_primary.numerical_fitting.amendment.result_informed": False,
+        "eeg_models.self_rate_primary.numerical_fitting.amendment.scientific_model_and_inferential_procedure_unchanged": True,
+        "eeg_models.self_rate_primary.numerical_fitting.response_scaling.input_unit": "volts",
+        "eeg_models.self_rate_primary.numerical_fitting.response_scaling.fitting_unit": "microvolts",
+        "eeg_models.self_rate_primary.numerical_fitting.response_scaling.output_unit": "volts",
+        "eeg_models.self_rate_primary.numerical_fitting.response_scaling.scale_factor": 1000000.0,
+        "eeg_models.self_rate_primary.numerical_fitting.response_scaling.apply_before_every_model_fit": True,
+        "eeg_models.self_rate_primary.numerical_fitting.response_scaling.apply_to_observed_and_reconstructed_permutation_responses": True,
+        "eeg_models.self_rate_primary.numerical_fitting.response_scaling.source_eeg_and_event_hashes_unchanged": True,
+        "eeg_models.self_rate_primary.numerical_fitting.optimizer.reml": True,
+        "eeg_models.self_rate_primary.numerical_fitting.optimizer.sequence": ["lbfgs", "bfgs", "cg"],
+        "eeg_models.self_rate_primary.numerical_fitting.optimizer.maxiter": 2000,
+        "eeg_models.self_rate_primary.numerical_fitting.optimizer.disp": False,
+        "eeg_models.self_rate_primary.numerical_fitting.optimizer.full_output": True,
+        "eeg_models.self_rate_primary.numerical_fitting.optimizer.square_root_covariance_parameterization": True,
+        "eeg_models.self_rate_primary.numerical_fitting.optimizer.warm_start_next_from_previous_final_parameters": True,
+        "eeg_models.self_rate_primary.numerical_fitting.optimizer.stop_at_first_convergence": True,
+        "eeg_models.self_rate_primary.numerical_fitting.optimizer.choice_independent_of_focal_effect": True,
+        "eeg_models.self_rate_primary.numerical_fitting.optimizer.all_optimizer_failure_action": "fail_entire_gate",
+        "eeg_models.self_rate_primary.numerical_fitting.diagnostics.record_every_attempt": True,
+        "eeg_models.self_rate_primary.numerical_fitting.diagnostics.raw_library_boundary_warning_label": "unit_dependent_absolute_covariance_threshold",
+        "eeg_models.self_rate_primary.numerical_fitting.diagnostics.boundary_warning_action": "diagnostic_only",
         "eeg_models.self_rate_primary.map_representation.shape": [64, 128],
         "eeg_models.self_rate_primary.map_representation.axis_order": ["channel", "time"],
         "eeg_models.self_rate_primary.map_representation.t_units": "dimensionless",
@@ -507,6 +532,43 @@ def _validate_self_rate_eeg_inference(revision: Mapping[str, Any]) -> None:
     }
     for path, value in expected.items():
         _require_equal(revision, path, value)
+
+    _require_equal(
+        revision,
+        "eeg_models.self_rate_primary.numerical_fitting.response_scaling.convert_back_to_volts",
+        ["beta", "standard_error", "fitted_values", "residuals"],
+    )
+    _require_equal(
+        revision,
+        "eeg_models.self_rate_primary.numerical_fitting.response_scaling.scale_invariant_outputs",
+        ["t", "tfce", "corrected_p"],
+    )
+    _require_equal(
+        revision,
+        "eeg_models.self_rate_primary.numerical_fitting.diagnostics.record",
+        [
+            "optimizer",
+            "convergence_status",
+            "iteration_history",
+            "warnings",
+            "final_selected_optimizer",
+            "random_intercept_variance_microvolts_squared",
+            "residual_variance_microvolts_squared",
+            "scale_invariant_icc",
+            "covariance_singularity",
+            "hessian_diagnostics",
+        ],
+    )
+    _require_equal(
+        revision,
+        "eeg_models.self_rate_primary.numerical_fitting.diagnostics.hard_failures",
+        [
+            "all_optimizers_nonconverged",
+            "non_finite_results",
+            "failed_reconstruction",
+            "unusable_covariance",
+        ],
+    )
 
     expected_degrees = {"3": 3, "4": 4, "5": 11, "6": 6, "7": 14, "8": 26}
     _require_equal(

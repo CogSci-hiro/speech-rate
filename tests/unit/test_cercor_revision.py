@@ -176,6 +176,25 @@ def test_loads_frozen_revision_configuration() -> None:
     assert primary["full_formula"].startswith("EEG ~ self_rate + latency")
     assert primary["reduced_formula"].startswith("EEG ~ latency")
     assert primary["intermediate_gate"]["seed"] == 2026090321
+    numerical = primary["numerical_fitting"]
+    assert numerical["response_scaling"] == {
+        "input_unit": "volts",
+        "fitting_unit": "microvolts",
+        "output_unit": "volts",
+        "scale_factor": 1000000.0,
+        "apply_before_every_model_fit": True,
+        "apply_to_observed_and_reconstructed_permutation_responses": True,
+        "convert_back_to_volts": [
+            "beta",
+            "standard_error",
+            "fitted_values",
+            "residuals",
+        ],
+        "scale_invariant_outputs": ["t", "tfce", "corrected_p"],
+        "source_eeg_and_event_hashes_unchanged": True,
+    }
+    assert numerical["optimizer"]["sequence"] == ["lbfgs", "bfgs", "cg"]
+    assert numerical["optimizer"]["maxiter"] == 2000
 
 
 def test_self_rate_tfce_step_cannot_drift(tmp_path: Path) -> None:
@@ -194,6 +213,26 @@ def test_self_rate_formula_cannot_drift(tmp_path: Path) -> None:
 
     with pytest.raises(RevisionConfigError, match="full_formula"):
         load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
+
+
+def test_self_rate_numerical_fitting_controls_cannot_drift(tmp_path: Path) -> None:
+    def mutate_scale(payload: dict) -> None:
+        primary = payload["cercor_revision_2026"]["eeg_models"]["self_rate_primary"]
+        primary["numerical_fitting"]["response_scaling"]["scale_factor"] = 1000.0
+
+    with pytest.raises(RevisionConfigError, match="scale_factor"):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate_scale))
+
+    def mutate_optimizers(payload: dict) -> None:
+        primary = payload["cercor_revision_2026"]["eeg_models"]["self_rate_primary"]
+        primary["numerical_fitting"]["optimizer"]["sequence"] = [
+            "bfgs",
+            "lbfgs",
+            "cg",
+        ]
+
+    with pytest.raises(RevisionConfigError, match="optimizer.sequence"):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate_optimizers))
 
 
 def test_behavioural_inference_controls_cannot_drift(tmp_path: Path) -> None:
