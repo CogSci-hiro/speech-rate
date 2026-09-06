@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 from scipy import sparse
+from statsmodels.regression.mixed_linear_model import MixedLM
 
 from rate.revision import RevisionConfigError, load_cercor_revision_config
 from rate.revision.eeg_gatekeeper import (
@@ -20,8 +23,15 @@ from rate.revision.eeg_gatekeeper import (
     summarize_significant_components,
     to_lmeeeg_formula,
 )
-from rate.revision.permutation import build_permutation_blocks, generate_permutation_schedule
-from rate.revision.permutation import fit_reduced_model_state
+from rate.revision.epochs import numeric_array_hash
+from rate.revision.metadata import ordered_id_hash
+from rate.revision.mixed_model import feature_diagnostics_records
+from rate.revision.permutation import (
+    _fit_lmeeeg_response,
+    build_permutation_blocks,
+    fit_reduced_model_state,
+    generate_permutation_schedule,
+)
 
 FROZEN_CONFIG = Path("config/cercor_revision_2026.yaml")
 FROZEN_CHANNELS = (
@@ -35,8 +45,6 @@ FROZEN_CHANNELS = (
 
 
 def _metadata():
-    import pandas as pd
-
     return pd.DataFrame(
         {
             "event_id": [f"e{index}" for index in range(8)],
@@ -45,6 +53,49 @@ def _metadata():
             "self_ipu_onset": [0.0, 1.0, 2.0, 3.0] * 2,
         }
     )
+
+
+def _model_inputs(n_times: int = 2):
+    rng = np.random.default_rng(2026090361)
+    rows = []
+    for subject_index in range(8):
+        for run in range(2):
+            for trial in range(5):
+                rows.append(
+                    {
+                        "event_id": f"s{subject_index}-r{run}-t{trial}",
+                        "subject_id": f"s{subject_index}",
+                        "run": float(run),
+                        "self_rate": float(rng.normal()),
+                        "latency": float(rng.normal()),
+                        "duration_s": float(rng.normal()),
+                        "time_within_run": float(trial),
+                    }
+                )
+    metadata = pd.DataFrame(rows)
+    subject_effect = metadata["subject_id"].map(
+        {f"s{index}": float(rng.normal()) for index in range(8)}
+    ).to_numpy()
+    response_vector = (
+        1.5 * metadata["self_rate"].to_numpy()
+        + 0.4 * metadata["latency"].to_numpy()
+        + subject_effect
+        + rng.normal(scale=0.5, size=len(metadata))
+    )
+    response = np.stack(
+        [
+            response_vector + rng.normal(scale=0.2, size=len(metadata))
+            for _ in range(n_times)
+        ],
+        axis=1,
+    )[:, None, :]
+    full_formula = to_lmeeeg_formula(
+        "EEG ~ self_rate + latency + duration_s + time_within_run + run + (1 | subject_id)"
+    )
+    reduced_formula = to_lmeeeg_formula(
+        "EEG ~ latency + duration_s + time_within_run + run + (1 | subject_id)"
+    )
+    return metadata, response, full_formula, reduced_formula
 
 
 def test_biosemi64_mapping_and_channel_major_flattening() -> None:
@@ -80,52 +131,324 @@ def test_formula_adapter_changes_only_symbolic_response() -> None:
 
 
 def test_exact_step7_formulas_run_through_installed_lmeeeg() -> None:
-    import pandas as pd
-
-    rng = np.random.default_rng(2026090361)
-    rows = []
-    for subject_index in range(8):
-        for run in range(2):
-            for trial in range(5):
-                rows.append(
-                    {
-                        "subject_id": f"s{subject_index}",
-                        "run": float(run),
-                        "self_rate": float(rng.normal()),
-                        "latency": float(rng.normal()),
-                        "duration_s": float(rng.normal()),
-                        "time_within_run": float(trial),
-                    }
-                )
-    metadata = pd.DataFrame(rows)
-    subject_effect = metadata["subject_id"].map(
-        {f"s{index}": float(rng.normal()) for index in range(8)}
-    ).to_numpy()
-    response_vector = (
-        1.5 * metadata["self_rate"].to_numpy()
-        + 0.4 * metadata["latency"].to_numpy()
-        + subject_effect
-        + rng.normal(scale=0.5, size=len(metadata))
-    )
-    response = np.stack([response_vector, response_vector + rng.normal(size=len(metadata))], axis=1)[:, None, :]
-    full_formula = to_lmeeeg_formula(
-        "EEG ~ self_rate + latency + duration_s + time_within_run + run + (1 | subject_id)"
-    )
-    reduced_formula = to_lmeeeg_formula(
-        "EEG ~ latency + duration_s + time_within_run + run + (1 | subject_id)"
-    )
+    metadata, response, full_formula, reduced_formula = _model_inputs()
+    numerical = load_cercor_revision_config(FROZEN_CONFIG).revision["eeg_models"][
+        "self_rate_primary"
+    ]["numerical_fitting"]
 
     reduced = fit_reduced_model_state(
-        response, metadata, reduced_formula=reduced_formula, group_column="subject_id"
+        response,
+        metadata,
+        reduced_formula=reduced_formula,
+        group_column="subject_id",
+        numerical_fitting=numerical,
     )
     full = fit_full_model_maps(
-        response, metadata, formula=full_formula, effect="self_rate"
+        response,
+        metadata,
+        formula=full_formula,
+        effect="self_rate",
+        numerical_fitting=numerical,
     )
 
     assert reduced.residuals.shape == response.shape
     assert full.t.shape == (1, 2)
     assert np.isfinite(full.beta).all()
     assert np.isfinite(full.standard_error).all()
+    assert reduced.diagnostics["selected_optimizer_counts"] == {"lbfgs": 2}
+    assert full.diagnostics["selected_optimizer_counts"] == {"lbfgs": 2}
+
+
+def test_production_adapter_scaling_laws_and_volt_outputs() -> None:
+    metadata, response, full_formula, reduced_formula = _model_inputs()
+    numerical = load_cercor_revision_config(FROZEN_CONFIG).revision["eeg_models"][
+        "self_rate_primary"
+    ]["numerical_fitting"]
+    original_response = response.copy()
+    original_event_hash = ordered_id_hash(metadata["event_id"].tolist())
+    original_response_hash = numeric_array_hash(response)
+
+    unscaled = _fit_lmeeeg_response(
+        response,
+        metadata,
+        formula=reduced_formula,
+        group_column="subject_id",
+        store_fitted_random_effects=True,
+        store_marginal_eeg=True,
+    )
+    scaled = _fit_lmeeeg_response(
+        response,
+        metadata,
+        formula=reduced_formula,
+        group_column="subject_id",
+        store_fitted_random_effects=True,
+        store_marginal_eeg=True,
+        numerical_fitting=numerical,
+    )
+    scale = 1e6
+    for name in unscaled.design_spec.fixed_column_names:
+        np.testing.assert_allclose(
+            scaled.fixed_effects_maps[name],
+            unscaled.fixed_effects_maps[name] * scale,
+            rtol=2e-5,
+            atol=1e-7,
+        )
+        np.testing.assert_allclose(
+            scaled.ols_betas[name],
+            unscaled.ols_betas[name] * scale,
+            rtol=2e-5,
+            atol=1e-7,
+        )
+        np.testing.assert_allclose(
+            scaled.ols_t_values[name],
+            unscaled.ols_t_values[name],
+            rtol=2e-5,
+            atol=1e-7,
+        )
+    design = np.asarray(unscaled.design_spec.fixed_design_matrix, dtype=float)
+    unscaled_fixed = np.einsum(
+        "np,pct->nct",
+        design,
+        np.stack(
+            [
+                unscaled.fixed_effects_maps[name]
+                for name in unscaled.design_spec.fixed_column_names
+            ]
+        ),
+    )
+    scaled_fixed = np.einsum(
+        "np,pct->nct",
+        design,
+        np.stack(
+            [
+                scaled.fixed_effects_maps[name]
+                for name in scaled.design_spec.fixed_column_names
+            ]
+        ),
+    )
+    unscaled_fitted = unscaled_fixed + unscaled.fitted_random_effects
+    scaled_fitted = scaled_fixed + scaled.fitted_random_effects
+    np.testing.assert_allclose(
+        scaled_fitted, unscaled_fitted * scale, rtol=2e-5, atol=1e-7
+    )
+    np.testing.assert_allclose(
+        response * scale - scaled_fitted,
+        (response - unscaled_fitted) * scale,
+        rtol=2e-5,
+        atol=1e-7,
+    )
+    np.testing.assert_allclose(
+        scaled.fitted_random_effects,
+        unscaled.fitted_random_effects * scale,
+        rtol=2e-5,
+        atol=1e-7,
+    )
+    np.testing.assert_allclose(
+        scaled.marginal_eeg,
+        unscaled.marginal_eeg * scale,
+        rtol=2e-5,
+        atol=1e-7,
+    )
+    np.testing.assert_allclose(
+        scaled.random_effect_variance_map,
+        unscaled.random_effect_variance_map * scale**2,
+        rtol=5e-5,
+    )
+    np.testing.assert_allclose(
+        scaled.residual_variance_map,
+        unscaled.residual_variance_map * scale**2,
+        rtol=5e-5,
+    )
+    effect_index = list(unscaled.design_spec.fixed_column_names).index("latency")
+    variance_multiplier = float(np.linalg.inv(design.T @ design)[effect_index, effect_index])
+    unscaled_se = np.sqrt(unscaled.ols_residual_variance * variance_multiplier)
+    scaled_se = np.sqrt(scaled.ols_residual_variance * variance_multiplier)
+    np.testing.assert_allclose(scaled_se, unscaled_se * scale, rtol=2e-5)
+    unscaled_icc = unscaled.random_effect_variance_map / (
+        unscaled.random_effect_variance_map + unscaled.residual_variance_map
+    )
+    scaled_icc = scaled.random_effect_variance_map / (
+        scaled.random_effect_variance_map + scaled.residual_variance_map
+    )
+    np.testing.assert_allclose(scaled_icc, unscaled_icc, rtol=5e-5)
+    assert {
+        "optimizer_attempts",
+        "selected_optimizer",
+        "random_intercept_variance_microvolts_squared",
+        "residual_variance_microvolts_squared",
+        "scale_invariant_icc",
+        "covariance_singular",
+        "hessian_finite",
+        "hessian_positive_definite",
+    }.issubset(scaled.feature_diagnostics.columns)
+    assert set(scaled.feature_diagnostics["raw_boundary_warning_label"]) == {
+        "unit_dependent_absolute_covariance_threshold"
+    }
+
+    reduced_unscaled = fit_reduced_model_state(
+        response, metadata, reduced_formula=reduced_formula
+    )
+    reduced_scaled = fit_reduced_model_state(
+        response,
+        metadata,
+        reduced_formula=reduced_formula,
+        numerical_fitting=numerical,
+    )
+    full_unscaled = fit_full_model_maps(
+        response, metadata, formula=full_formula, effect="self_rate"
+    )
+    full_scaled = fit_full_model_maps(
+        response,
+        metadata,
+        formula=full_formula,
+        effect="self_rate",
+        numerical_fitting=numerical,
+    )
+    np.testing.assert_allclose(
+        reduced_scaled.fitted_values, reduced_unscaled.fitted_values, rtol=2e-5
+    )
+    np.testing.assert_allclose(
+        reduced_scaled.residuals, reduced_unscaled.residuals, rtol=2e-5
+    )
+    np.testing.assert_allclose(full_scaled.beta, full_unscaled.beta, rtol=2e-5)
+    np.testing.assert_allclose(
+        full_scaled.standard_error, full_unscaled.standard_error, rtol=2e-5
+    )
+    np.testing.assert_allclose(full_scaled.t, full_unscaled.t, rtol=2e-5)
+
+    adjacency = sparse.csr_array([[0, 1], [1, 0]])
+    parameters = {"start": 0.0, "step": 0.2, "h_power": 2.0, "e_power": 0.5}
+    tfce_unscaled = signed_two_sided_tfce(
+        full_unscaled.t, adjacency=adjacency, parameters=parameters
+    )
+    tfce_scaled = signed_two_sided_tfce(
+        full_scaled.t, adjacency=adjacency, parameters=parameters
+    )
+    np.testing.assert_allclose(
+        tfce_scaled.signed_by_observed_t,
+        tfce_unscaled.signed_by_observed_t,
+        rtol=2e-5,
+    )
+    null = np.asarray([0.0, 1.0, 2.0])
+    np.testing.assert_array_equal(
+        corrected_p_from_null_maxima(tfce_scaled, null),
+        corrected_p_from_null_maxima(tfce_unscaled, null),
+    )
+    np.testing.assert_array_equal(response, original_response)
+    assert numeric_array_hash(response) == original_response_hash
+    assert ordered_id_hash(metadata["event_id"].tolist()) == original_event_hash
+    schedule_metadata = _metadata()
+    schedule_before = generate_permutation_schedule(
+        build_permutation_blocks(schedule_metadata), n_permutations=3, seed=2026090321
+    )
+    schedule_after = generate_permutation_schedule(
+        build_permutation_blocks(schedule_metadata), n_permutations=3, seed=2026090321
+    )
+    np.testing.assert_array_equal(schedule_after.row_maps, schedule_before.row_maps)
+    assert schedule_after.schedule_sha256 == schedule_before.schedule_sha256
+
+
+def _optimizer_calls_with_forced_failures(monkeypatch, failed: set[str]):
+    original_fit = MixedLM.fit
+    calls: list[str] = []
+
+    def controlled_fit(self, *args, method=None, **kwargs):
+        result = original_fit(self, *args, method=method, **kwargs)
+        calls.append(str(method))
+        if method in failed:
+            result._results.converged = False
+        return result
+
+    monkeypatch.setattr(MixedLM, "fit", controlled_fit)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("failed", "expected_calls", "selected"),
+    [
+        (set(), ["lbfgs"], "lbfgs"),
+        ({"lbfgs"}, ["lbfgs", "bfgs"], "bfgs"),
+        ({"lbfgs", "bfgs"}, ["lbfgs", "bfgs", "cg"], "cg"),
+    ],
+)
+def test_production_adapter_optimizer_sequence(
+    monkeypatch, failed: set[str], expected_calls: list[str], selected: str
+) -> None:
+    metadata, response, full_formula, _ = _model_inputs(n_times=1)
+    numerical = load_cercor_revision_config(FROZEN_CONFIG).revision["eeg_models"][
+        "self_rate_primary"
+    ]["numerical_fitting"]
+    calls = _optimizer_calls_with_forced_failures(monkeypatch, failed)
+
+    fitted = fit_full_model_maps(
+        response,
+        metadata,
+        formula=full_formula,
+        effect="self_rate",
+        numerical_fitting=numerical,
+    )
+
+    assert calls == expected_calls
+    assert fitted.feature_diagnostics.iloc[0]["selected_optimizer"] == selected
+    attempts = fitted.feature_diagnostics.iloc[0]["optimizer_attempts"]
+    assert [attempt["optimizer"] for attempt in attempts] == expected_calls
+    assert [attempt["warm_started_from_previous"] for attempt in attempts] == [
+        False,
+        *([True] * (len(attempts) - 1)),
+    ]
+
+
+def test_production_adapter_all_optimizer_failure_is_fail_closed(monkeypatch) -> None:
+    metadata, response, full_formula, _ = _model_inputs(n_times=1)
+    numerical = load_cercor_revision_config(FROZEN_CONFIG).revision["eeg_models"][
+        "self_rate_primary"
+    ]["numerical_fitting"]
+    calls = _optimizer_calls_with_forced_failures(
+        monkeypatch, {"lbfgs", "bfgs", "cg"}
+    )
+
+    with pytest.raises(RevisionConfigError, match="failed to converge"):
+        fit_full_model_maps(
+            response,
+            metadata,
+            formula=full_formula,
+            effect="self_rate",
+            numerical_fitting=numerical,
+        )
+    assert calls == ["lbfgs", "bfgs", "cg"]
+
+
+def test_optimizer_choice_is_independent_of_focal_effect() -> None:
+    metadata, response, full_formula, _ = _model_inputs(n_times=1)
+    numerical = load_cercor_revision_config(FROZEN_CONFIG).revision["eeg_models"][
+        "self_rate_primary"
+    ]["numerical_fitting"]
+
+    self_rate = fit_full_model_maps(
+        response,
+        metadata,
+        formula=full_formula,
+        effect="self_rate",
+        numerical_fitting=numerical,
+    )
+    latency = fit_full_model_maps(
+        response,
+        metadata,
+        formula=full_formula,
+        effect="latency",
+        numerical_fitting=numerical,
+    )
+
+    assert self_rate.feature_diagnostics.iloc[0]["selected_optimizer"] == (
+        latency.feature_diagnostics.iloc[0]["selected_optimizer"]
+    )
+    assert self_rate.feature_diagnostics.iloc[0]["optimizer_attempts"] == (
+        latency.feature_diagnostics.iloc[0]["optimizer_attempts"]
+    )
+    serialized = feature_diagnostics_records(self_rate.feature_diagnostics)
+    assert json.loads(json.dumps(serialized))[0]["optimizer_attempts"][0][
+        "optimizer"
+    ] == "lbfgs"
 
 
 def test_signed_tfce_uses_both_tails_and_plus_one_p_values() -> None:
@@ -213,6 +536,7 @@ def test_atomic_checkpoint_resumes_without_repeating_completed_rows(tmp_path: Pa
     )
     checkpoint = tmp_path / "checkpoint.npz"
     calls: list[tuple[int, ...]] = []
+    completed_batches: list[int] = []
 
     def statistic(row_map: np.ndarray) -> np.ndarray:
         calls.append(tuple(row_map))
@@ -235,9 +559,12 @@ def test_atomic_checkpoint_resumes_without_repeating_completed_rows(tmp_path: Pa
         checkpoint_path=checkpoint,
         batch_size=1,
         resume=False,
+        before_checkpoint=completed_batches.append,
     )
     assert len(calls) == 3
+    assert completed_batches == [1, 2, 3]
     calls.clear()
+    completed_batches.clear()
     resumed = run_resumable_null_batches(
         schedule=schedule,
         statistic_for_row_map=statistic,
@@ -245,8 +572,10 @@ def test_atomic_checkpoint_resumes_without_repeating_completed_rows(tmp_path: Pa
         checkpoint_path=checkpoint,
         batch_size=2,
         resume=True,
+        before_checkpoint=completed_batches.append,
     )
     assert calls == []
+    assert completed_batches == []
     np.testing.assert_array_equal(first, resumed)
 
 

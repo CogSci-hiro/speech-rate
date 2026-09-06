@@ -235,6 +235,15 @@ After a clean-branch and resource-safety audit, replace `--dry-run` with
 loads only the primary no-epoch-correction files, fits the exact full and reduced
 participant-random-intercept models, calculates separate positive/negative TFCE,
 and stores channel-by-time beta, SE, partial-t, signed-TFCE, and corrected-p maps.
+At the production fit boundary it converts the immutable volt-scale response to
+microvolts by exactly `1e6` and routes the public lmeEEG API through the controlled
+Statsmodels optimizer sequence `lbfgs`, `bfgs`, then `cg`, with deterministic warm
+starts and complete per-feature diagnostics. External beta, SE, fitted-value, and
+residual contracts remain in volts; t, TFCE, and corrected p remain unscaled.
+Reduced and observed fits receive complete feature-level optimizer, warning,
+variance, ICC, covariance, and Hessian audit files. Permutation checkpoints retain
+batch-aligned aggregate optimizer diagnostics and hashes without coefficient or
+statistic values.
 Each completed batch atomically records its null maxima; it never retains all
 permutation maps. Resume an interrupted run with the identical command plus
 `--execute-study --resume`. Resume verifies the configuration, schedule,

@@ -43,6 +43,7 @@ from rate.revision.eeg_gatekeeper import (
     write_json,
 )
 from rate.revision.epochs import load_and_validate_canonical_metadata, numeric_array_hash
+from rate.revision.mixed_model import feature_diagnostics_records
 from rate.revision.paths import RevisionOutputGuard, atomic_write_bytes
 from rate.revision.permutation import (
     SCHEDULE_ALGORITHM,
@@ -73,6 +74,9 @@ OUTPUT_NAMES = (
     "self_rate_permutation_schedule_metadata.json",
     "self_rate_compatibility_proof.json",
     "self_rate_adjacency_audit.json",
+    "self_rate_reduced_fit_diagnostics.json",
+    "self_rate_observed_fit_diagnostics.json",
+    "self_rate_permutation_fit_diagnostics.json",
     "self_rate_permutation_checkpoint.npz",
     "self_rate_stationarity_diagnostics.json",
     "self_rate_sensor_time_maps.npz",
@@ -125,6 +129,26 @@ def _write_manifest(path: Path, payload: Mapping[str, Any]) -> None:
     validate_manifest_payload(payload)
     atomic_write_bytes(
         path, (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    )
+
+
+def _write_feature_diagnostics(
+    path: Path,
+    *,
+    role: str,
+    summary: Mapping[str, Any],
+    table: pd.DataFrame,
+) -> None:
+    """Persist complete numerical diagnostics without coefficient estimates."""
+    write_json(
+        path,
+        {
+            "schema_version": "step7-mixedlm-feature-diagnostics-1.0.0",
+            "role": role,
+            "contains_scientific_coefficient_or_statistic_values": False,
+            "summary": dict(summary),
+            "features": feature_diagnostics_records(table),
+        },
     )
 
 
@@ -322,6 +346,7 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             "engine_reduced_formula": reduced_engine_formula,
             "only_symbolic_outcome_name_changed": True,
         }
+        compatibility["response_numerical_fitting"] = primary["numerical_fitting"]
         display = plan.as_dict()
         display["step7_assertions"] = {
             "study_eeg_loaded": False,
@@ -336,6 +361,7 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             "adjacency": adjacency.audit,
             "tfce": revision_config.revision["inference"]["tfce"],
             "upstream_compatibility": compatibility,
+            "response_numerical_fitting": primary["numerical_fitting"],
             "estimated_peak_array_memory_gib": 3.0,
             "execution_requires_explicit_execute_study": True,
         }
@@ -355,7 +381,10 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             null_or_reduced_formula=primary["reduced_formula"],
             fixed_effects=("self_rate", "latency", "duration_s", "time_within_run", "run"),
             random_effects=("participant_random_intercept_lmeeeg_approximation",),
-            predictor_scaling=scaling,
+            predictor_scaling={
+                **scaling,
+                "response_numerical_fitting": primary["numerical_fitting"],
+            },
             permutation_method=SCHEDULE_ALGORITHM,
             exchangeability_blocks=("subject_id", "run"),
             permutation_count=n_permutations,
@@ -390,6 +419,13 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             model_metadata,
             reduced_formula=reduced_engine_formula,
             group_column="subject_id",
+            numerical_fitting=primary["numerical_fitting"],
+        )
+        _write_feature_diagnostics(
+            outputs["self_rate_reduced_fit_diagnostics.json"],
+            role="reduced_model",
+            summary=reduced.diagnostics,
+            table=reduced.feature_diagnostics,
         )
         stationarity = stationarity_diagnostics(
             reduced.residuals,
@@ -403,6 +439,13 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             model_metadata,
             formula=full_engine_formula,
             effect=primary["tested_predictor"],
+            numerical_fitting=primary["numerical_fitting"],
+        )
+        _write_feature_diagnostics(
+            outputs["self_rate_observed_fit_diagnostics.json"],
+            role="observed_full_model",
+            summary=observed.diagnostics,
+            table=observed.feature_diagnostics,
         )
         expected_reduced_columns = tuple(
             name for name in observed.column_names if name != primary["tested_predictor"]
@@ -423,6 +466,31 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             observed.t, adjacency=adjacency.combined, parameters=tfce_parameters
         )
 
+        permutation_diagnostics_path = outputs[
+            "self_rate_permutation_fit_diagnostics.json"
+        ]
+        permutation_fit_summaries: list[Mapping[str, Any]] = []
+        if args.resume and permutation_diagnostics_path.exists():
+            saved_permutation_diagnostics = json.loads(
+                permutation_diagnostics_path.read_text(encoding="utf-8")
+            )
+            permutation_fit_summaries = list(
+                saved_permutation_diagnostics["permutation_fit_summaries"]
+            )
+            checkpoint_path = outputs["self_rate_permutation_checkpoint.npz"]
+            completed = 0
+            if checkpoint_path.exists():
+                with np.load(checkpoint_path, allow_pickle=False) as stored:
+                    completed = int(stored["completed_permutations"].item())
+            if len(permutation_fit_summaries) < completed:
+                raise RevisionConfigError(
+                    "Permutation optimizer diagnostics trail the atomic checkpoint."
+                )
+            permutation_fit_summaries = permutation_fit_summaries[:completed]
+
+        def record_permutation_diagnostics(summary: Mapping[str, Any]) -> None:
+            permutation_fit_summaries.append(dict(summary))
+
         def statistic_for_row_map(row_map: np.ndarray) -> np.ndarray:
             permuted = reconstruct_permuted_response(
                 reduced.fitted_values, reduced.residuals, row_map
@@ -434,11 +502,28 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
                 effect=primary["tested_predictor"],
                 expected_design=observed.design_matrix,
                 expected_columns=observed.column_names,
+                numerical_fitting=primary["numerical_fitting"],
+                diagnostics_callback=record_permutation_diagnostics,
             )
 
         def tfce_for_statistic(statistic: np.ndarray):
             return signed_two_sided_tfce(
                 statistic, adjacency=adjacency.combined, parameters=tfce_parameters
+            )
+
+        def save_permutation_diagnostics(completed: int) -> None:
+            if len(permutation_fit_summaries) != completed:
+                raise RevisionConfigError(
+                    "Permutation optimizer diagnostics do not match batch completion."
+                )
+            write_json(
+                permutation_diagnostics_path,
+                {
+                    "schema_version": "step7-permutation-fit-diagnostics-1.0.0",
+                    "completed_permutations": completed,
+                    "contains_scientific_coefficient_or_statistic_values": False,
+                    "permutation_fit_summaries": permutation_fit_summaries,
+                },
             )
 
         null_maxima = run_resumable_null_batches(
@@ -448,6 +533,7 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             checkpoint_path=outputs["self_rate_permutation_checkpoint.npz"],
             batch_size=args.batch_size,
             resume=args.resume,
+            before_checkpoint=save_permutation_diagnostics,
         )
         corrected_p = corrected_p_from_null_maxima(observed_tfce, null_maxima)
         signed_tfce = observed_tfce.signed_by_observed_t
@@ -493,6 +579,7 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
                 "null_maxima": numeric_array_hash(null_maxima),
             },
             "units": primary["map_representation"],
+            "response_numerical_fitting": primary["numerical_fitting"],
             "permutations": {
                 "count": len(null_maxima),
                 "seed": seed,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import hashlib
 import json
 import math
@@ -16,6 +17,11 @@ from jsonschema import Draft202012Validator
 
 from rate.revision.config import RevisionConfigError
 from rate.revision.metadata import ordered_id_hash
+from rate.revision.mixed_model import (
+    NumericalFitControls,
+    controlled_lmeeeg_backend,
+    summarize_feature_diagnostics,
+)
 from rate.revision.provenance import sha256_file
 
 SCHEDULE_SCHEMA_PATH = (
@@ -147,6 +153,7 @@ class ReducedModelState:
     residual_definition: str
     maximum_reconstruction_error: float
     diagnostics: Mapping[str, Any]
+    feature_diagnostics: pd.DataFrame
 
 
 @dataclass(frozen=True)
@@ -484,6 +491,7 @@ def _fit_lmeeeg_response(
     group_column: str,
     store_fitted_random_effects: bool = True,
     store_marginal_eeg: bool = True,
+    numerical_fitting: Mapping[str, Any] | None = None,
 ):
     from lmeeeg import fit_lmm_mass_univariate
     from lmeeeg.api.fit import FitConfig
@@ -497,22 +505,35 @@ def _fit_lmeeeg_response(
         raise RevisionConfigError(
             "Mixed-model inputs contain missing or non-finite values."
         )
+    controls = (
+        NumericalFitControls.from_config(numerical_fitting)
+        if numerical_fitting is not None
+        else None
+    )
+    scale_factor = controls.response_scale_factor if controls is not None else 1.0
+    fitting_values = values * scale_factor
+    backend_context = (
+        controlled_lmeeeg_backend(controls) if controls is not None else nullcontext()
+    )
     try:
-        result = fit_lmm_mass_univariate(
-            eeg=values,
-            metadata=metadata.reset_index(drop=True).copy(),
-            formula=formula,
-            variable_types=_infer_variable_types(metadata, group_column=group_column),
-            fit_intercept=True,
-            config=FitConfig(
-                show_progress=False,
-                store_fitted_random_effects=store_fitted_random_effects,
-                store_marginal_eeg=store_marginal_eeg,
-                output_dtype=np.float64,
-                spatial_chunk_size=8,
-                time_chunk_size=32,
-            ),
-        )
+        with backend_context:
+            result = fit_lmm_mass_univariate(
+                eeg=fitting_values,
+                metadata=metadata.reset_index(drop=True).copy(),
+                formula=formula,
+                variable_types=_infer_variable_types(
+                    metadata, group_column=group_column
+                ),
+                fit_intercept=True,
+                config=FitConfig(
+                    show_progress=False,
+                    store_fitted_random_effects=store_fitted_random_effects,
+                    store_marginal_eeg=store_marginal_eeg,
+                    output_dtype=np.float64,
+                    spatial_chunk_size=8,
+                    time_chunk_size=32,
+                ),
+            )
     except Exception as exc:
         raise RevisionConfigError(f"lmeeeg mixed-model fit failed: {exc}") from exc
     diagnostics = result.feature_diagnostics
@@ -520,9 +541,25 @@ def _fit_lmeeeg_response(
         raise RevisionConfigError("Mixed-model diagnostics omit response features.")
     if not diagnostics["converged"].to_numpy(dtype=bool).all():
         failed = int((~diagnostics["converged"].to_numpy(dtype=bool)).sum())
+        failed_details = diagnostics.loc[
+            ~diagnostics["converged"].to_numpy(dtype=bool),
+            ["location", "time", "message"],
+        ].head(3)
         raise RevisionConfigError(
-            f"Mixed-model fit failed to converge for {failed} features."
+            f"Mixed-model fit failed to converge for {failed} features: "
+            f"{failed_details.to_dict(orient='records')}."
         )
+    result.backend_metadata["response_numerical_fitting"] = (
+        controls.as_dict()
+        if controls is not None
+        else {
+            "input_unit": "unchanged",
+            "fitting_unit": "unchanged",
+            "output_unit": "unchanged",
+            "response_scale_factor": 1.0,
+            "optimizers": ["lmeeeg_backend_default"],
+        }
+    )
     return result
 
 
@@ -532,6 +569,7 @@ def fit_reduced_model_state(
     *,
     reduced_formula: str,
     group_column: str = "subject_id",
+    numerical_fitting: Mapping[str, Any] | None = None,
 ) -> ReducedModelState:
     """Fit the actual reduced lmeeeg model and obtain conditional residuals."""
     result = _fit_lmeeeg_response(
@@ -541,6 +579,7 @@ def fit_reduced_model_state(
         group_column=group_column,
         store_fitted_random_effects=True,
         store_marginal_eeg=False,
+        numerical_fitting=numerical_fitting,
     )
     design = np.asarray(result.design_spec.fixed_design_matrix, dtype=float)
     rank = int(np.linalg.matrix_rank(design))
@@ -561,7 +600,12 @@ def fit_reduced_model_state(
         raise RevisionConfigError(
             "Reduced lmeeeg fit did not retain conditional random-effect contributions."
         )
-    fitted = fixed_fitted + np.asarray(random_fitted, dtype=float)
+    scale_factor = float(
+        result.backend_metadata["response_numerical_fitting"][
+            "response_scale_factor"
+        ]
+    )
+    fitted = (fixed_fitted + np.asarray(random_fitted, dtype=float)) / scale_factor
     residuals = np.asarray(response, dtype=float) - fitted
     error = float(np.max(np.abs(fitted + residuals - response)))
     if not np.isfinite(fitted).all() or not np.isfinite(residuals).all():
@@ -580,13 +624,25 @@ def fit_reduced_model_state(
             "fixed fitted value and participant random-intercept BLUP"
         ),
         maximum_reconstruction_error=error,
-        diagnostics={
-            "features": int(len(result.feature_diagnostics)),
-            "converged_features": int(result.feature_diagnostics["converged"].sum()),
-            "boundary_warning_features": int(
-                result.feature_diagnostics["boundary_warning"].sum()
-            ),
+        diagnostics=(
+            summarize_feature_diagnostics(result.feature_diagnostics)
+            if numerical_fitting is not None
+            else {
+                "features": int(len(result.feature_diagnostics)),
+                "converged_features": int(
+                    result.feature_diagnostics["converged"].sum()
+                ),
+                "boundary_warning_features": int(
+                    result.feature_diagnostics["boundary_warning"].sum()
+                ),
+            }
+        )
+        | {
+            "response_numerical_fitting": result.backend_metadata[
+                "response_numerical_fitting"
+            ]
         },
+        feature_diagnostics=result.feature_diagnostics.copy(deep=True),
     )
 
 
@@ -597,6 +653,7 @@ def _fit_full_t_statistic(
     full_formula: str,
     effect: str,
     group_column: str,
+    numerical_fitting: Mapping[str, Any] | None = None,
 ) -> tuple[np.ndarray, int, Mapping[str, Any], tuple[str, ...], np.ndarray]:
     result = _fit_lmeeeg_response(
         response,
@@ -605,6 +662,7 @@ def _fit_full_t_statistic(
         group_column=group_column,
         store_fitted_random_effects=False,
         store_marginal_eeg=True,
+        numerical_fitting=numerical_fitting,
     )
     design = np.asarray(result.design_spec.fixed_design_matrix, dtype=float)
     rank = int(np.linalg.matrix_rank(design))
@@ -617,12 +675,20 @@ def _fit_full_t_statistic(
         raise RevisionConfigError(
             "Full-model statistic map contains non-finite values."
         )
-    diagnostics = {
-        "features": int(len(result.feature_diagnostics)),
-        "converged_features": int(result.feature_diagnostics["converged"].sum()),
-        "boundary_warning_features": int(
-            result.feature_diagnostics["boundary_warning"].sum()
-        ),
+    diagnostics = (
+        summarize_feature_diagnostics(result.feature_diagnostics)
+        if numerical_fitting is not None
+        else {
+            "features": int(len(result.feature_diagnostics)),
+            "converged_features": int(result.feature_diagnostics["converged"].sum()),
+            "boundary_warning_features": int(
+                result.feature_diagnostics["boundary_warning"].sum()
+            ),
+        }
+    ) | {
+        "response_numerical_fitting": result.backend_metadata[
+            "response_numerical_fitting"
+        ]
     }
     return (
         statistic,

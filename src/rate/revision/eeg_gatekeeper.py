@@ -22,6 +22,7 @@ from scipy.sparse.csgraph import connected_components
 from rate.revision.config import RevisionConfig, RevisionConfigError
 from rate.revision.epochs import epoch_index_hash, numeric_array_hash, update_ordered_data_hash
 from rate.revision.metadata import canonical_table_hash, ordered_id_hash
+from rate.revision.mixed_model import summarize_feature_diagnostics
 from rate.revision.paths import atomic_write_bytes
 from rate.revision.permutation import PermutationSchedule
 
@@ -68,6 +69,7 @@ class FullModelMaps:
     design_matrix: np.ndarray
     column_names: tuple[str, ...]
     diagnostics: Mapping[str, Any]
+    feature_diagnostics: pd.DataFrame
 
 
 def _json_bytes(payload: Mapping[str, Any]) -> bytes:
@@ -391,6 +393,7 @@ def fit_full_model_maps(
     formula: str,
     effect: str,
     group_column: str = "subject_id",
+    numerical_fitting: Mapping[str, Any] | None = None,
 ) -> FullModelMaps:
     """Fit the actual lmeEEG model and retain the frozen coefficient maps."""
     from rate.revision.permutation import _fit_lmeeeg_response
@@ -402,6 +405,7 @@ def fit_full_model_maps(
         group_column=group_column,
         store_fitted_random_effects=False,
         store_marginal_eeg=True,
+        numerical_fitting=numerical_fitting,
     )
     names = tuple(str(value) for value in result.design_spec.fixed_column_names)
     if effect not in names or effect not in result.ols_betas or effect not in result.ols_t_values:
@@ -409,21 +413,32 @@ def fit_full_model_maps(
     design = np.asarray(result.design_spec.fixed_design_matrix, dtype=float)
     if np.linalg.matrix_rank(design) != design.shape[1]:
         raise RevisionConfigError("Full self-rate fixed design is rank deficient.")
-    beta = np.asarray(result.ols_betas[effect], dtype=float)
+    scale_factor = float(
+        result.backend_metadata["response_numerical_fitting"][
+            "response_scale_factor"
+        ]
+    )
+    beta = np.asarray(result.ols_betas[effect], dtype=float) / scale_factor
     t_values = np.asarray(result.ols_t_values[effect], dtype=float)
     effect_index = names.index(effect)
     xtx_inverse = np.linalg.inv(design.T @ design)
     standard_error = np.sqrt(
         np.asarray(result.ols_residual_variance, dtype=float)
         * float(xtx_inverse[effect_index, effect_index])
-    )
+    ) / scale_factor
     if not all(np.isfinite(values).all() for values in (beta, standard_error, t_values)):
         raise RevisionConfigError("Observed beta, SE, or partial-t map is non-finite.")
-    diagnostics = {
-        "features": int(len(result.feature_diagnostics)),
-        "converged_features": int(result.feature_diagnostics["converged"].sum()),
-        "boundary_warning_features": int(result.feature_diagnostics["boundary_warning"].sum()),
-    }
+    diagnostics = (
+        summarize_feature_diagnostics(result.feature_diagnostics)
+        if numerical_fitting is not None
+        else {
+            "features": int(len(result.feature_diagnostics)),
+            "converged_features": int(result.feature_diagnostics["converged"].sum()),
+            "boundary_warning_features": int(
+                result.feature_diagnostics["boundary_warning"].sum()
+            ),
+        }
+    ) | {"response_numerical_fitting": result.backend_metadata["response_numerical_fitting"]}
     return FullModelMaps(
         beta=beta,
         standard_error=standard_error,
@@ -431,6 +446,7 @@ def fit_full_model_maps(
         design_matrix=design,
         column_names=names,
         diagnostics=diagnostics,
+        feature_diagnostics=result.feature_diagnostics.copy(deep=True),
     )
 
 
@@ -442,15 +458,24 @@ def fit_full_t_only(
     effect: str,
     expected_design: np.ndarray,
     expected_columns: Sequence[str],
+    numerical_fitting: Mapping[str, Any] | None = None,
+    diagnostics_callback: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> np.ndarray:
     """Refit one permuted response and assert immutable design rows."""
     fitted = fit_full_model_maps(
-        response, metadata, formula=formula, effect=effect, group_column="subject_id"
+        response,
+        metadata,
+        formula=formula,
+        effect=effect,
+        group_column="subject_id",
+        numerical_fitting=numerical_fitting,
     )
     if fitted.column_names != tuple(expected_columns) or not np.array_equal(
         fitted.design_matrix, expected_design
     ):
         raise RevisionConfigError("Full fixed design changed during permutation refit.")
+    if diagnostics_callback is not None:
+        diagnostics_callback(fitted.diagnostics)
     return fitted.t
 
 
@@ -719,6 +744,7 @@ def run_resumable_null_batches(
     checkpoint_path: Path,
     batch_size: int,
     resume: bool,
+    before_checkpoint: Callable[[int], None] | None = None,
 ) -> np.ndarray:
     """Accumulate only null maxima, atomically checkpointing each fixed batch."""
     if batch_size < 1:
@@ -745,6 +771,8 @@ def run_resumable_null_batches(
         for permutation_index in range(batch_start, batch_end):
             statistic = statistic_for_row_map(schedule.row_maps[permutation_index])
             maxima[permutation_index] = null_maximum(tfce_for_statistic(statistic))
+        if before_checkpoint is not None:
+            before_checkpoint(batch_end)
         atomic_save_npz(
             checkpoint_path,
             schedule_sha256=np.asarray(schedule.schedule_sha256),

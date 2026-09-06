@@ -42,7 +42,7 @@ EXPECTED_PRODUCER_CONFIG_SHA256 = (
     "d7082225dc85c8b88b59e2d33a392efb2e8380634d4860215876752706b27759"
 )
 EXPECTED_CURRENT_CONFIG_SHA256 = (
-    "df951d8cadc83c0299754d8e776bef4f03589049b72dabd7d7ffbe4d91b09561"
+    "e4af4a5a352e322488a882e86d9636d5d0dfaf37e98b959311829f14a174d009"
 )
 EXPECTED_PRIMARY_ROWS = 4747
 EXPECTED_LAG2_ROWS = 4642
@@ -374,6 +374,8 @@ def build_compatibility_proof(
         "behavioural.local_specificity.joint_formula",
         "behavioural.local_specificity.comparison_sample_observations",
         "behavioural.local_specificity.incremental_marginal_r2",
+        "eeg_models.self_rate_primary.numerical_fitting",
+        "provenance_manifest.required_fields",
     )
     unexpected_changes = [
         path
