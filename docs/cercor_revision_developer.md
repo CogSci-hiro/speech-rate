@@ -250,11 +250,14 @@ permutation maps. Resume an interrupted run with the identical command plus
 `--execute-study --resume`. Resume verifies the configuration, schedule,
 run identity, implementation commit, and completed-prefix mask before continuing.
 
-The prospective 2026-09-11 execution amendment permits at most three permutation
-worker processes for the definitive run. Use `--permutation-workers 3` only after a
-resource check. Workers consume the already frozen schedule and return results in
-permutation-index order; only the parent writes diagnostics and the atomic
-checkpoint. A failed worker batch therefore preserves the previous valid prefix.
+The prospective 2026-09-11 execution amendment initially permitted three and, after
+resource calibration at checkpoint 445, permits at most five permutation worker
+processes for the definitive run. Use `--permutation-workers 5` only after a
+resource check. Five workers match the unchanged five-permutation checkpoint batch;
+higher counts are prohibited. Workers consume the already frozen schedule and
+return results in permutation-index order; only the parent writes diagnostics and
+the atomic checkpoint. A failed worker batch therefore preserves the previous valid
+prefix.
 The worker count is recorded in the manifest but leaves the scientific
 configuration hash and run identity unchanged. A checkpoint created by the earlier
 serial implementation may be resumed only with the explicit

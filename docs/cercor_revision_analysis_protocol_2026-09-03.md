@@ -381,6 +381,25 @@ an explicit reference to the original implementation commit and records both old
 and new commits in the manifest. No sensitivity, partner-rate, direct-contrast, or
 variance-partition analysis is authorized by this amendment.
 
+#### Resource-calibration amendment: 2026-09-11
+
+After two three-worker batches completed and the definitive run atomically
+checkpointed 445 of 5,000 permutations, the execution cap was increased from three
+to five workers. This decision was made before inspecting any partial definitive
+scientific statistic or result. Monitoring showed normal memory pressure, 54–58%
+memory available, no active compression increase, and no swap-out increase. With
+the unchanged five-permutation checkpoint batch, three or four workers require two
+compute waves, whereas five workers evaluate exactly one complete batch in one
+wave. Five is therefore the maximum authorized worker count; higher counts provide
+no benefit without changing the frozen batch size.
+
+This amendment changes resource scheduling only. Batch size, completed serial and
+three-worker prefixes, permutation schedule and order, models, scaling, optimizers,
+TFCE, adjacency, seeds, corrected-p calculation, configuration fingerprint, and run
+identity remain unchanged. The parent remains the sole atomic checkpoint writer,
+and the first five-worker batch must be monitored for memory pressure and exact
+checkpoint/diagnostic alignment.
+
 The primary self-rate, other-rate, joint, direct-contrast, nested, and variance-partition models share the exact 4,747 common-case rows. EEG rate predictors and continuous nuisance predictors are pooled z-scores over that final common sample. `run` remains unstandardised numeric progression.
 
 The primary nuisance covariates are latency, upcoming self-IPU duration, time within run, and numeric run progression. A participant random intercept is represented through the documented lmeEEG approximation. It must not be described as a full sensor-wise mixed model or as including random slopes.
