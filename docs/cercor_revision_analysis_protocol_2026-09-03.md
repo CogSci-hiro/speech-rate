@@ -355,6 +355,32 @@ sequences exceed any one of the first four thresholds. These diagnostics are
 warnings only and cannot trigger a new permutation method, filtering, exclusion, or
 model change; non-finite residuals are a hard failure.
 
+### Controlled execution amendment: 2026-09-11
+
+The definitive Step 7 permutation refits may be evaluated concurrently by at most
+three local worker processes. This execution-only amendment was made after the
+definitive run had atomically checkpointed 430 of 5,000 permutations and before any
+partial definitive scientific statistic or result was inspected. It responds only
+to the observed serial runtime and available compute resources.
+
+Parallel execution must retain the frozen schedule and its permutation-index order,
+the same participant-by-run row maps, full and reduced models, response scaling,
+optimizer sequence, TFCE calculation, adjacency, and corrected-p calculation. Each
+worker receives one predetermined permutation index and returns only that index's
+null maximum and non-scientific optimizer summary. Results are reordered by the
+predetermined permutation index before a batch is committed. A batch is written to
+the existing atomic checkpoint only after every member succeeds; worker failure
+must leave the preceding valid checkpoint unchanged. The completed serial prefix is
+reused without recalculation, and serial and parallel execution must be verified to
+produce identical ordered maxima on synthetic data.
+
+Worker count is an execution resource setting, not a scientific parameter. It must
+be recorded in provenance but does not alter the scientific configuration
+fingerprint or run identity. Resuming across the implementation amendment requires
+an explicit reference to the original implementation commit and records both old
+and new commits in the manifest. No sensitivity, partner-rate, direct-contrast, or
+variance-partition analysis is authorized by this amendment.
+
 The primary self-rate, other-rate, joint, direct-contrast, nested, and variance-partition models share the exact 4,747 common-case rows. EEG rate predictors and continuous nuisance predictors are pooled z-scores over that final common sample. `run` remains unstandardised numeric progression.
 
 The primary nuisance covariates are latency, upcoming self-IPU duration, time within run, and numeric run progression. A participant random intercept is represented through the documented lmeEEG approximation. It must not be described as a full sensor-wise mixed model or as including random slopes.

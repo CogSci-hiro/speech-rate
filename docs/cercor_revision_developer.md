@@ -213,10 +213,11 @@ It uses the frozen 25-permutation count and seed, serializes the explicit schedu
 participant-run block table, exercises actual reduced and full mixed-model fits, and
 records logical and file hashes in provenance. It never accepts a study-data path.
 
-## Intermediate self-rate EEG gatekeeper
+## Self-rate EEG gatekeeper
 
-Step 7 is exposed only as the frozen 1,000-permutation intermediate self-rate model.
-Its dry-run verifies the Step 3/4 row, epoch, channel, and time hashes; maps MNE's
+Step 7 exposes the frozen 1,000-permutation intermediate and 5,000-permutation
+definitive self-rate models. Its dry-run verifies the Step 3/4 row, epoch, channel,
+and time hashes; maps MNE's
 packaged `biosemi64` graph; constructs the complete deterministic schedule; resolves
 protected outputs; and prints the exact formulas without loading EEG samples or
 fitting a model:
@@ -248,3 +249,14 @@ Each completed batch atomically records its null maxima; it never retains all
 permutation maps. Resume an interrupted run with the identical command plus
 `--execute-study --resume`. Resume verifies the configuration, schedule,
 run identity, implementation commit, and completed-prefix mask before continuing.
+
+The prospective 2026-09-11 execution amendment permits at most three permutation
+worker processes for the definitive run. Use `--permutation-workers 3` only after a
+resource check. Workers consume the already frozen schedule and return results in
+permutation-index order; only the parent writes diagnostics and the atomic
+checkpoint. A failed worker batch therefore preserves the previous valid prefix.
+The worker count is recorded in the manifest but leaves the scientific
+configuration hash and run identity unchanged. A checkpoint created by the earlier
+serial implementation may be resumed only with the explicit
+`--resume-from-implementation-commit` value recorded in its manifest; the runner
+records the controlled implementation handoff in provenance.
