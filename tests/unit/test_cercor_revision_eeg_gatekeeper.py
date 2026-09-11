@@ -579,6 +579,38 @@ def test_atomic_checkpoint_resumes_without_repeating_completed_rows(tmp_path: Pa
     np.testing.assert_array_equal(first, resumed)
 
 
+def test_failed_parallel_batch_preserves_previous_checkpoint(tmp_path: Path) -> None:
+    metadata = _metadata()
+    schedule = generate_permutation_schedule(
+        build_permutation_blocks(metadata), n_permutations=3, seed=2026090321
+    )
+    checkpoint = tmp_path / "checkpoint.npz"
+    maxima = np.asarray([12.0, np.nan, np.nan])
+    np.savez_compressed(
+        checkpoint,
+        schedule_sha256=np.asarray(schedule.schedule_sha256),
+        completed_permutations=np.asarray(1, dtype=np.int64),
+        null_maxima=maxima,
+    )
+    preserved = checkpoint.read_bytes()
+
+    def failed_batch(_: int, __: np.ndarray) -> np.ndarray:
+        raise RuntimeError("synthetic worker failure")
+
+    with pytest.raises(RuntimeError, match="synthetic worker failure"):
+        run_resumable_null_batches(
+            schedule=schedule,
+            statistic_for_row_map=lambda _: np.asarray([[0.0]]),
+            tfce_for_statistic=lambda _: None,
+            checkpoint_path=checkpoint,
+            batch_size=2,
+            resume=True,
+            batch_evaluator=failed_batch,
+        )
+
+    assert checkpoint.read_bytes() == preserved
+
+
 @pytest.mark.parametrize(
     ("minimum_p", "expected"),
     [(0.05, "provisional_pass"), (0.051, "inconclusive_boundary_zone"), (0.10, "inconclusive_boundary_zone"), (0.11, "provisional_failure")],

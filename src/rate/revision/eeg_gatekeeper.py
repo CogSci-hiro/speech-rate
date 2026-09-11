@@ -745,8 +745,15 @@ def run_resumable_null_batches(
     batch_size: int,
     resume: bool,
     before_checkpoint: Callable[[int], None] | None = None,
+    batch_evaluator: Callable[[int, np.ndarray], np.ndarray] | None = None,
 ) -> np.ndarray:
-    """Accumulate only null maxima, atomically checkpointing each fixed batch."""
+    """Accumulate null maxima in index order and atomically checkpoint each batch.
+
+    ``batch_evaluator`` is an execution-only hook for deterministic concurrent
+    evaluation. It receives the first permutation index and the corresponding
+    contiguous row-map batch, and must return one ordered maximum per row map.
+    The parent remains the sole checkpoint writer.
+    """
     if batch_size < 1:
         raise RevisionConfigError("Permutation batch size must be positive.")
     maxima = np.full(schedule.n_permutations, np.nan, dtype=float)
@@ -768,9 +775,28 @@ def run_resumable_null_batches(
         start = completed
     for batch_start in range(start, schedule.n_permutations, batch_size):
         batch_end = min(schedule.n_permutations, batch_start + batch_size)
-        for permutation_index in range(batch_start, batch_end):
-            statistic = statistic_for_row_map(schedule.row_maps[permutation_index])
-            maxima[permutation_index] = null_maximum(tfce_for_statistic(statistic))
+        if batch_evaluator is None:
+            for permutation_index in range(batch_start, batch_end):
+                statistic = statistic_for_row_map(schedule.row_maps[permutation_index])
+                maxima[permutation_index] = null_maximum(
+                    tfce_for_statistic(statistic)
+                )
+        else:
+            evaluated = np.asarray(
+                batch_evaluator(
+                    batch_start, schedule.row_maps[batch_start:batch_end]
+                ),
+                dtype=float,
+            )
+            if evaluated.shape != (batch_end - batch_start,):
+                raise RevisionConfigError(
+                    "Parallel batch evaluator returned the wrong number of maxima."
+                )
+            if not np.isfinite(evaluated).all():
+                raise RevisionConfigError(
+                    "Parallel batch evaluator returned non-finite maxima."
+                )
+            maxima[batch_start:batch_end] = evaluated
         if before_checkpoint is not None:
             before_checkpoint(batch_end)
         atomic_save_npz(

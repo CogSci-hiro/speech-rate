@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 import json
 import logging
+import multiprocessing as mp
 import time
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
-from typing import Any, Mapping
+from tempfile import TemporaryDirectory
+from typing import Any, Callable, Iterator, Mapping
 
 import numpy as np
 import pandas as pd
@@ -34,6 +38,7 @@ from rate.revision.eeg_gatekeeper import (
     fit_full_t_only,
     gate_outcome,
     load_primary_negative_epoch_cube,
+    null_maximum,
     prepare_self_rate_metadata,
     run_resumable_null_batches,
     signed_two_sided_tfce,
@@ -88,6 +93,11 @@ OUTPUT_NAMES = (
 )
 
 STEP7_LEVELS = frozenset((RunLevel.INTERMEDIATE, RunLevel.DEFINITIVE))
+MAX_PERMUTATION_WORKERS = 3
+AUTHORIZED_PARALLEL_RESUME_SOURCE_COMMIT = (
+    "cf74a06a7230fb2f83853fb2a1c5cc6c07a942fc"
+)
+_PARALLEL_WORKER_STATE: dict[str, Any] | None = None
 
 
 def add_subparser(subparsers) -> ArgumentParser:
@@ -103,6 +113,8 @@ def add_subparser(subparsers) -> ArgumentParser:
         "--level", choices=[level.value for level in RunLevel], default="intermediate"
     )
     parser.add_argument("--batch-size", type=int, default=5)
+    parser.add_argument("--permutation-workers", type=int, default=1)
+    parser.add_argument("--resume-from-implementation-commit")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument(
@@ -160,6 +172,161 @@ def _reporting_status(level: RunLevel) -> str:
     raise RevisionConfigError(
         "Step 7 reporting is defined only for intermediate and definitive levels."
     )
+
+
+def _validate_execution_amendment(args: Namespace, level: RunLevel) -> None:
+    workers = int(args.permutation_workers)
+    if workers < 1 or workers > MAX_PERMUTATION_WORKERS:
+        raise RevisionConfigError(
+            f"Step 7 permits 1-{MAX_PERMUTATION_WORKERS} permutation workers."
+        )
+    if workers > 1 and level is not RunLevel.DEFINITIVE:
+        raise RevisionConfigError(
+            "Concurrent permutation workers are authorized only for definitive Step 7."
+        )
+    source_commit = args.resume_from_implementation_commit
+    if source_commit is not None:
+        if not args.resume:
+            raise RevisionConfigError(
+                "An implementation-commit handoff is valid only with --resume."
+            )
+        if source_commit != AUTHORIZED_PARALLEL_RESUME_SOURCE_COMMIT:
+            raise RevisionConfigError(
+                "Implementation-commit handoff does not match the authorized source."
+            )
+
+
+def _initialize_parallel_permutation_worker(
+    fitted_values_path: str,
+    residuals_path: str,
+    model_metadata: pd.DataFrame,
+    formula: str,
+    effect: str,
+    expected_design: np.ndarray,
+    expected_columns: tuple[str, ...],
+    numerical_fitting: Mapping[str, Any],
+    adjacency,
+    tfce_parameters: Mapping[str, float],
+) -> None:
+    """Attach one spawned worker to read-only reduced-state arrays."""
+    global _PARALLEL_WORKER_STATE
+    _PARALLEL_WORKER_STATE = {
+        "fitted_values": np.load(
+            fitted_values_path, mmap_mode="r", allow_pickle=False
+        ),
+        "residuals": np.load(residuals_path, mmap_mode="r", allow_pickle=False),
+        "model_metadata": model_metadata,
+        "formula": formula,
+        "effect": effect,
+        "expected_design": expected_design,
+        "expected_columns": expected_columns,
+        "numerical_fitting": numerical_fitting,
+        "adjacency": adjacency,
+        "tfce_parameters": tfce_parameters,
+    }
+
+
+def _evaluate_parallel_permutation(
+    task: tuple[int, np.ndarray],
+) -> tuple[int, float, Mapping[str, Any]]:
+    """Fit and transform one predetermined permutation in an isolated worker."""
+    if _PARALLEL_WORKER_STATE is None:
+        raise RevisionConfigError("Parallel permutation worker was not initialized.")
+    permutation_index, row_map = task
+    state = _PARALLEL_WORKER_STATE
+    diagnostics: list[Mapping[str, Any]] = []
+    permuted = reconstruct_permuted_response(
+        state["fitted_values"], state["residuals"], row_map
+    )
+    statistic = fit_full_t_only(
+        permuted,
+        state["model_metadata"],
+        formula=state["formula"],
+        effect=state["effect"],
+        expected_design=state["expected_design"],
+        expected_columns=state["expected_columns"],
+        numerical_fitting=state["numerical_fitting"],
+        diagnostics_callback=diagnostics.append,
+    )
+    if len(diagnostics) != 1:
+        raise RevisionConfigError(
+            "Parallel permutation did not return exactly one optimizer summary."
+        )
+    transformed = signed_two_sided_tfce(
+        statistic,
+        adjacency=state["adjacency"],
+        parameters=state["tfce_parameters"],
+    )
+    return permutation_index, null_maximum(transformed), dict(diagnostics[0])
+
+
+@contextmanager
+def _parallel_batch_evaluator(
+    *,
+    workers: int,
+    fitted_values: np.ndarray,
+    residuals: np.ndarray,
+    model_metadata: pd.DataFrame,
+    formula: str,
+    effect: str,
+    expected_design: np.ndarray,
+    expected_columns: tuple[str, ...],
+    numerical_fitting: Mapping[str, Any],
+    adjacency,
+    tfce_parameters: Mapping[str, float],
+    diagnostics_callback: Callable[[Mapping[str, Any]], None],
+) -> Iterator[Callable[[int, np.ndarray], np.ndarray] | None]:
+    """Provide an ordered batch evaluator while keeping one checkpoint writer."""
+    if workers == 1:
+        yield None
+        return
+    with TemporaryDirectory(prefix="cercor_step7_parallel_", dir="/tmp") as directory:
+        fitted_values_path = Path(directory) / "reduced_fitted_values.npy"
+        residuals_path = Path(directory) / "reduced_residuals.npy"
+        np.save(fitted_values_path, fitted_values, allow_pickle=False)
+        np.save(residuals_path, residuals, allow_pickle=False)
+        context = mp.get_context("spawn")
+        with ProcessPoolExecutor(
+            max_workers=workers,
+            mp_context=context,
+            initializer=_initialize_parallel_permutation_worker,
+            initargs=(
+                str(fitted_values_path),
+                str(residuals_path),
+                model_metadata,
+                formula,
+                effect,
+                expected_design,
+                expected_columns,
+                numerical_fitting,
+                adjacency,
+                tfce_parameters,
+            ),
+        ) as executor:
+
+            def evaluate(batch_start: int, row_maps: np.ndarray) -> np.ndarray:
+                tasks = [
+                    (batch_start + offset, np.asarray(row_map, dtype=np.int64))
+                    for offset, row_map in enumerate(row_maps)
+                ]
+                results = list(
+                    executor.map(_evaluate_parallel_permutation, tasks, chunksize=1)
+                )
+                expected_indices = list(
+                    range(batch_start, batch_start + len(row_maps))
+                )
+                actual_indices = [index for index, _, _ in results]
+                if actual_indices != expected_indices:
+                    raise RevisionConfigError(
+                        "Parallel permutation results changed schedule-index order."
+                    )
+                for _, _, diagnostics in results:
+                    diagnostics_callback(diagnostics)
+                return np.asarray(
+                    [maximum for _, maximum, _ in results], dtype=float
+                )
+
+            yield evaluate
 
 
 def _gate_outcome_for_level(
@@ -318,12 +485,41 @@ def _load_or_create_manifest(
             raise RevisionConfigError(
                 "Resume manifest identity is invalid or already complete."
             )
-        if payload["git"]["commit_hash"] != plan.git_state.commit_hash:
+        original_commit = str(payload["git"]["commit_hash"])
+        current_commit = str(plan.git_state.commit_hash)
+        if original_commit != current_commit:
+            if (
+                args.resume_from_implementation_commit != original_commit
+                or original_commit != AUTHORIZED_PARALLEL_RESUME_SOURCE_COMMIT
+            ):
+                raise RevisionConfigError(
+                    "Resume across an implementation change requires the exact "
+                    "authorized source commit."
+                )
+            handoff = {
+                "authorized_source_commit": original_commit,
+                "resumed_implementation_commit": current_commit,
+                "reason": "2026-09-11 controlled parallel-execution amendment",
+                "scientific_configuration_changed": False,
+                "permutation_workers": int(args.permutation_workers),
+            }
+            history = payload.setdefault("implementation_resume_history", [])
+            if not history or history[-1] != handoff:
+                history.append(handoff)
+        elif args.resume_from_implementation_commit is not None:
             raise RevisionConfigError(
-                "Resume requires the original implementation commit."
+                "Implementation-commit handoff was supplied without a commit change."
             )
         payload["lifecycle"]["status"] = "running"
         payload["lifecycle"]["completed_at_utc"] = None
+        payload["execution_backend"] = {
+            "permutation_workers": int(args.permutation_workers),
+            "worker_start_method": (
+                "spawn" if int(args.permutation_workers) > 1 else "serial"
+            ),
+            "parent_is_only_checkpoint_writer": True,
+            "ordered_permutation_index_aggregation": True,
+        }
         payload["warnings"].append("Deterministic run resumed from atomic checkpoint.")
         _write_manifest(plan.manifest_path, payload)
         return payload, started
@@ -348,6 +544,8 @@ def _load_or_create_manifest(
             args.level,
             "--batch-size",
             str(args.batch_size),
+            "--permutation-workers",
+            str(args.permutation_workers),
             "--execute-study",
         ],
         working_directory=Path.cwd(),
@@ -360,6 +558,14 @@ def _load_or_create_manifest(
             "Stationarity diagnostics are warnings only and do not change the frozen model.",
         ],
     )
+    payload["execution_backend"] = {
+        "permutation_workers": int(args.permutation_workers),
+        "worker_start_method": (
+            "spawn" if int(args.permutation_workers) > 1 else "serial"
+        ),
+        "parent_is_only_checkpoint_writer": True,
+        "ordered_permutation_index_aggregation": True,
+    }
     _write_manifest(plan.manifest_path, payload)
     return payload, started
 
@@ -423,6 +629,7 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
                 "--dry-run and --execute-study are mutually exclusive."
             )
         level = RunLevel(args.level)
+        _validate_execution_amendment(args, level)
         stage = _step7_stage(revision_config, level)
         revision_root = Path(revision_config.revision["paths"]["revised_output_root"])
         intermediate_proof = (
@@ -538,7 +745,10 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             "tfce": revision_config.revision["inference"]["tfce"],
             "upstream_compatibility": compatibility,
             "response_numerical_fitting": primary["numerical_fitting"],
-            "estimated_peak_array_memory_gib": 3.0,
+            "permutation_workers": int(args.permutation_workers),
+            "estimated_peak_array_memory_gib": (
+                3.0 + 2.0 * (int(args.permutation_workers) - 1)
+            ),
             "execution_requires_explicit_execute_study": True,
         }
         if args.dry_run or not args.execute_study:
@@ -727,15 +937,30 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
                 },
             )
 
-        null_maxima = run_resumable_null_batches(
-            schedule=schedule,
-            statistic_for_row_map=statistic_for_row_map,
-            tfce_for_statistic=tfce_for_statistic,
-            checkpoint_path=outputs["self_rate_permutation_checkpoint.npz"],
-            batch_size=args.batch_size,
-            resume=args.resume,
-            before_checkpoint=save_permutation_diagnostics,
-        )
+        with _parallel_batch_evaluator(
+            workers=int(args.permutation_workers),
+            fitted_values=reduced.fitted_values,
+            residuals=reduced.residuals,
+            model_metadata=model_metadata,
+            formula=full_engine_formula,
+            effect=primary["tested_predictor"],
+            expected_design=observed.design_matrix,
+            expected_columns=observed.column_names,
+            numerical_fitting=primary["numerical_fitting"],
+            adjacency=adjacency.combined,
+            tfce_parameters=tfce_parameters,
+            diagnostics_callback=record_permutation_diagnostics,
+        ) as batch_evaluator:
+            null_maxima = run_resumable_null_batches(
+                schedule=schedule,
+                statistic_for_row_map=statistic_for_row_map,
+                tfce_for_statistic=tfce_for_statistic,
+                checkpoint_path=outputs["self_rate_permutation_checkpoint.npz"],
+                batch_size=args.batch_size,
+                resume=args.resume,
+                before_checkpoint=save_permutation_diagnostics,
+                batch_evaluator=batch_evaluator,
+            )
         corrected_p = corrected_p_from_null_maxima(observed_tfce, null_maxima)
         signed_tfce = observed_tfce.signed_by_observed_t
         components = summarize_significant_components(
@@ -782,6 +1007,14 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             },
             "units": primary["map_representation"],
             "response_numerical_fitting": primary["numerical_fitting"],
+            "execution_backend": {
+                "permutation_workers": int(args.permutation_workers),
+                "worker_start_method": (
+                    "spawn" if int(args.permutation_workers) > 1 else "serial"
+                ),
+                "parent_is_only_checkpoint_writer": True,
+                "ordered_permutation_index_aggregation": True,
+            },
             "permutations": {
                 "count": len(null_maxima),
                 "seed": seed,

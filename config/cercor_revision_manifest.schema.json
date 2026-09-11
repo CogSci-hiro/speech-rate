@@ -181,6 +181,32 @@
       }
     },
     "runtime_seconds": {"type": ["number", "null"], "minimum": 0},
+    "execution_backend": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["permutation_workers", "worker_start_method", "parent_is_only_checkpoint_writer", "ordered_permutation_index_aggregation"],
+      "properties": {
+        "permutation_workers": {"type": "integer", "minimum": 1, "maximum": 3},
+        "worker_start_method": {"enum": ["serial", "spawn"]},
+        "parent_is_only_checkpoint_writer": {"const": true},
+        "ordered_permutation_index_aggregation": {"const": true}
+      }
+    },
+    "implementation_resume_history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["authorized_source_commit", "resumed_implementation_commit", "reason", "scientific_configuration_changed", "permutation_workers"],
+        "properties": {
+          "authorized_source_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+          "resumed_implementation_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+          "reason": {"type": "string", "minLength": 1},
+          "scientific_configuration_changed": {"const": false},
+          "permutation_workers": {"type": "integer", "minimum": 1, "maximum": 3}
+        }
+      }
+    },
     "warnings": {"type": "array", "items": {"type": "string"}},
     "validation_results": {
       "type": "object",

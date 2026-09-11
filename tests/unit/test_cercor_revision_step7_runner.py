@@ -6,9 +6,12 @@ from argparse import Namespace
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Mapping
 
+import numpy as np
 import pandas as pd
 import pytest
+from scipy import sparse
 
 from rate.cli.commands import cercor_run_self_rate_eeg as step7_runner
 from rate.revision import (
@@ -20,6 +23,20 @@ from rate.revision import (
     ScientificRunMetadata,
     build_run_identity,
     load_cercor_revision_config,
+)
+from rate.revision.eeg_gatekeeper import (
+    fit_full_model_maps,
+    fit_full_t_only,
+    null_maximum,
+    run_resumable_null_batches,
+    signed_two_sided_tfce,
+    to_lmeeeg_formula,
+)
+from rate.revision.permutation import (
+    build_permutation_blocks,
+    fit_reduced_model_state,
+    generate_permutation_schedule,
+    reconstruct_permuted_response,
 )
 
 FROZEN_CONFIG = Path("config/cercor_revision_2026.yaml")
@@ -69,6 +86,145 @@ def test_step7_unsupported_level_fails_closed() -> None:
         step7_runner._step7_stage(config, RunLevel.DEVELOPMENT)
     with pytest.raises(RevisionConfigError, match="intermediate and definitive"):
         step7_runner._reporting_status(RunLevel.DEVELOPMENT)
+
+
+@pytest.mark.parametrize("workers", [0, 4])
+def test_step7_parallel_worker_limit_fails_closed(workers: int) -> None:
+    args = Namespace(
+        permutation_workers=workers,
+        resume=False,
+        resume_from_implementation_commit=None,
+    )
+    with pytest.raises(RevisionConfigError, match="permits 1-3"):
+        step7_runner._validate_execution_amendment(args, RunLevel.DEFINITIVE)
+
+
+def test_step7_parallel_workers_are_definitive_only() -> None:
+    args = Namespace(
+        permutation_workers=2,
+        resume=False,
+        resume_from_implementation_commit=None,
+    )
+    with pytest.raises(RevisionConfigError, match="only for definitive"):
+        step7_runner._validate_execution_amendment(args, RunLevel.INTERMEDIATE)
+
+
+def test_step7_parallel_and_serial_batches_are_identical(tmp_path: Path) -> None:
+    rng = np.random.default_rng(20260911)
+    rows: list[dict[str, object]] = []
+    for subject_index in range(8):
+        for run in range(2):
+            for trial in range(5):
+                rows.append(
+                    {
+                        "event_id": f"s{subject_index}-r{run}-t{trial}",
+                        "subject_id": f"s{subject_index}",
+                        "run": float(run),
+                        "self_ipu_onset": float(trial),
+                        "self_rate": float(rng.normal()),
+                        "latency": float(rng.normal()),
+                        "duration_s": float(rng.normal()),
+                        "time_within_run": float(trial),
+                    }
+                )
+    metadata = pd.DataFrame(rows)
+    subject_effect = metadata["subject_id"].map(
+        {f"s{index}": float(rng.normal()) for index in range(8)}
+    ).to_numpy()
+    signal = (
+        metadata["self_rate"].to_numpy()
+        + 0.3 * metadata["latency"].to_numpy()
+        + subject_effect
+        + rng.normal(scale=0.5, size=len(metadata))
+    )
+    response = np.stack(
+        [signal + rng.normal(scale=0.1, size=len(metadata)) for _ in range(2)],
+        axis=1,
+    )[:, None, :]
+    full_formula = to_lmeeeg_formula(
+        "EEG ~ self_rate + latency + duration_s + time_within_run + run + (1 | subject_id)"
+    )
+    reduced_formula = to_lmeeeg_formula(
+        "EEG ~ latency + duration_s + time_within_run + run + (1 | subject_id)"
+    )
+    numerical = load_cercor_revision_config(FROZEN_CONFIG).revision["eeg_models"][
+        "self_rate_primary"
+    ]["numerical_fitting"]
+    reduced = fit_reduced_model_state(
+        response,
+        metadata,
+        reduced_formula=reduced_formula,
+        numerical_fitting=numerical,
+    )
+    observed = fit_full_model_maps(
+        response,
+        metadata,
+        formula=full_formula,
+        effect="self_rate",
+        numerical_fitting=numerical,
+    )
+    schedule = generate_permutation_schedule(
+        build_permutation_blocks(metadata), n_permutations=2, seed=20260911
+    )
+    adjacency = sparse.csr_array([[0, 1], [1, 0]])
+    tfce_parameters = {"start": 0.0, "step": 0.2, "h_power": 2.0, "e_power": 0.5}
+
+    serial_diagnostics: list[Mapping[str, object]] = []
+
+    def statistic_for_row_map(row_map: np.ndarray) -> np.ndarray:
+        return fit_full_t_only(
+            reconstruct_permuted_response(
+                reduced.fitted_values, reduced.residuals, row_map
+            ),
+            metadata,
+            formula=full_formula,
+            effect="self_rate",
+            expected_design=observed.design_matrix,
+            expected_columns=observed.column_names,
+            numerical_fitting=numerical,
+            diagnostics_callback=serial_diagnostics.append,
+        )
+
+    def tfce_for_statistic(statistic: np.ndarray):
+        return signed_two_sided_tfce(
+            statistic, adjacency=adjacency, parameters=tfce_parameters
+        )
+
+    serial = run_resumable_null_batches(
+        schedule=schedule,
+        statistic_for_row_map=statistic_for_row_map,
+        tfce_for_statistic=tfce_for_statistic,
+        checkpoint_path=tmp_path / "serial.npz",
+        batch_size=2,
+        resume=False,
+    )
+    parallel_diagnostics: list[Mapping[str, object]] = []
+    with step7_runner._parallel_batch_evaluator(
+        workers=2,
+        fitted_values=reduced.fitted_values,
+        residuals=reduced.residuals,
+        model_metadata=metadata,
+        formula=full_formula,
+        effect="self_rate",
+        expected_design=observed.design_matrix,
+        expected_columns=observed.column_names,
+        numerical_fitting=numerical,
+        adjacency=adjacency,
+        tfce_parameters=tfce_parameters,
+        diagnostics_callback=parallel_diagnostics.append,
+    ) as evaluator:
+        parallel = run_resumable_null_batches(
+            schedule=schedule,
+            statistic_for_row_map=lambda _: np.asarray([[np.nan]]),
+            tfce_for_statistic=lambda _: null_maximum,
+            checkpoint_path=tmp_path / "parallel.npz",
+            batch_size=2,
+            resume=False,
+            batch_evaluator=evaluator,
+        )
+
+    np.testing.assert_array_equal(parallel, serial)
+    assert len(serial_diagnostics) == len(parallel_diagnostics) == 2
 
 
 def test_step7_definitive_identity_and_namespace_cannot_fall_back() -> None:
@@ -153,6 +309,8 @@ def test_step7_definitive_manifest_records_requested_design(tmp_path: Path) -> N
         config=str(FROZEN_CONFIG),
         level=level.value,
         batch_size=5,
+        permutation_workers=1,
+        resume_from_implementation_commit=None,
     )
 
     payload, _ = step7_runner._load_or_create_manifest(
@@ -167,6 +325,99 @@ def test_step7_definitive_manifest_records_requested_design(tmp_path: Path) -> N
     assert payload["scientific_design"]["random_seed"] == 2026090331
     assert all("Intermediate" not in warning for warning in payload["warnings"])
     assert json.loads(manifest_path.read_text()) == payload
+
+
+def test_step7_resume_records_only_authorized_implementation_handoff(
+    tmp_path: Path,
+) -> None:
+    config = load_cercor_revision_config(FROZEN_CONFIG)
+    spec = _step7_spec(RunLevel.DEFINITIVE)
+    source_state = GitState(
+        commit_hash=step7_runner.AUTHORIZED_PARALLEL_RESUME_SOURCE_COMMIT,
+        branch="revision/cercor-major-2026",
+        detached=False,
+        dirty=False,
+        dirty_files=(),
+        dirty_diff_sha256=None,
+    )
+    manifest_path = tmp_path / "handoff_manifest.json"
+    plan = SimpleNamespace(
+        config=config,
+        spec=spec,
+        run_identity=build_run_identity(config, spec),
+        git_state=source_state,
+        input_identities=(),
+        output_paths=(tmp_path / "output.npz",),
+        manifest_path=manifest_path,
+        validation_checks=("synthetic_manifest_check",),
+        failures=(),
+        warnings=(),
+    )
+    initial_args = Namespace(
+        resume=False,
+        config=str(FROZEN_CONFIG),
+        level=RunLevel.DEFINITIVE.value,
+        batch_size=5,
+        permutation_workers=1,
+        resume_from_implementation_commit=None,
+    )
+    step7_runner._load_or_create_manifest(
+        args=initial_args,
+        plan=plan,
+        scientific=ScientificRunMetadata(permutation_count=5000),
+    )
+    resumed_plan = SimpleNamespace(
+        **{
+            **vars(plan),
+            "git_state": GitState(
+                commit_hash="b" * 40,
+                branch="revision/cercor-major-2026",
+                detached=False,
+                dirty=False,
+                dirty_files=(),
+                dirty_diff_sha256=None,
+            ),
+        }
+    )
+    bad_args = Namespace(
+        **{
+            **vars(initial_args),
+            "resume": True,
+            "permutation_workers": 3,
+        }
+    )
+    with pytest.raises(RevisionConfigError, match="exact authorized source"):
+        step7_runner._load_or_create_manifest(
+            args=bad_args,
+            plan=resumed_plan,
+            scientific=ScientificRunMetadata(permutation_count=5000),
+        )
+
+    good_args = Namespace(
+        **{
+            **vars(bad_args),
+            "resume_from_implementation_commit": (
+                step7_runner.AUTHORIZED_PARALLEL_RESUME_SOURCE_COMMIT
+            ),
+        }
+    )
+    payload, _ = step7_runner._load_or_create_manifest(
+        args=good_args,
+        plan=resumed_plan,
+        scientific=ScientificRunMetadata(permutation_count=5000),
+    )
+
+    assert payload["git"]["commit_hash"] == source_state.commit_hash
+    assert payload["execution_backend"]["permutation_workers"] == 3
+    assert payload["implementation_resume_history"] == [
+        {
+            "authorized_source_commit": source_state.commit_hash,
+            "resumed_implementation_commit": "b" * 40,
+            "reason": "2026-09-11 controlled parallel-execution amendment",
+            "scientific_configuration_changed": False,
+            "permutation_workers": 3,
+        }
+    ]
 
 
 @pytest.mark.parametrize(
@@ -289,6 +540,8 @@ def test_step7_dry_run_never_loads_or_fits_study_data(
             epoch_validation=None,
             level=level.value,
             batch_size=5,
+            permutation_workers=1,
+            resume_from_implementation_commit=None,
             resume=False,
             dry_run=True,
             execute_study=False,
