@@ -186,7 +186,7 @@
       "additionalProperties": false,
       "required": ["permutation_workers", "worker_start_method", "parent_is_only_checkpoint_writer", "ordered_permutation_index_aggregation"],
       "properties": {
-        "permutation_workers": {"type": "integer", "minimum": 1, "maximum": 3},
+        "permutation_workers": {"type": "integer", "minimum": 1, "maximum": 5},
         "worker_start_method": {"enum": ["serial", "spawn"]},
         "parent_is_only_checkpoint_writer": {"const": true},
         "ordered_permutation_index_aggregation": {"const": true}
@@ -203,7 +203,7 @@
           "resumed_implementation_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
           "reason": {"type": "string", "minLength": 1},
           "scientific_configuration_changed": {"const": false},
-          "permutation_workers": {"type": "integer", "minimum": 1, "maximum": 3}
+          "permutation_workers": {"type": "integer", "minimum": 1, "maximum": 5}
         }
       }
     },

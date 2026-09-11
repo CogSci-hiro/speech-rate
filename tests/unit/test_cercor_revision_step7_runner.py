@@ -88,15 +88,24 @@ def test_step7_unsupported_level_fails_closed() -> None:
         step7_runner._reporting_status(RunLevel.DEVELOPMENT)
 
 
-@pytest.mark.parametrize("workers", [0, 4])
+@pytest.mark.parametrize("workers", [0, 6])
 def test_step7_parallel_worker_limit_fails_closed(workers: int) -> None:
     args = Namespace(
         permutation_workers=workers,
         resume=False,
         resume_from_implementation_commit=None,
     )
-    with pytest.raises(RevisionConfigError, match="permits 1-3"):
+    with pytest.raises(RevisionConfigError, match="permits 1-5"):
         step7_runner._validate_execution_amendment(args, RunLevel.DEFINITIVE)
+
+
+def test_step7_five_worker_calibration_is_authorized() -> None:
+    args = Namespace(
+        permutation_workers=5,
+        resume=False,
+        resume_from_implementation_commit=None,
+    )
+    step7_runner._validate_execution_amendment(args, RunLevel.DEFINITIVE)
 
 
 def test_step7_parallel_workers_are_definitive_only() -> None:
@@ -164,7 +173,7 @@ def test_step7_parallel_and_serial_batches_are_identical(tmp_path: Path) -> None
         numerical_fitting=numerical,
     )
     schedule = generate_permutation_schedule(
-        build_permutation_blocks(metadata), n_permutations=2, seed=20260911
+        build_permutation_blocks(metadata), n_permutations=5, seed=20260911
     )
     adjacency = sparse.csr_array([[0, 1], [1, 0]])
     tfce_parameters = {"start": 0.0, "step": 0.2, "h_power": 2.0, "e_power": 0.5}
@@ -195,12 +204,12 @@ def test_step7_parallel_and_serial_batches_are_identical(tmp_path: Path) -> None
         statistic_for_row_map=statistic_for_row_map,
         tfce_for_statistic=tfce_for_statistic,
         checkpoint_path=tmp_path / "serial.npz",
-        batch_size=2,
+        batch_size=5,
         resume=False,
     )
     parallel_diagnostics: list[Mapping[str, object]] = []
     with step7_runner._parallel_batch_evaluator(
-        workers=2,
+        workers=5,
         fitted_values=reduced.fitted_values,
         residuals=reduced.residuals,
         model_metadata=metadata,
@@ -218,13 +227,13 @@ def test_step7_parallel_and_serial_batches_are_identical(tmp_path: Path) -> None
             statistic_for_row_map=lambda _: np.asarray([[np.nan]]),
             tfce_for_statistic=lambda _: null_maximum,
             checkpoint_path=tmp_path / "parallel.npz",
-            batch_size=2,
+            batch_size=5,
             resume=False,
             batch_evaluator=evaluator,
         )
 
     np.testing.assert_array_equal(parallel, serial)
-    assert len(serial_diagnostics) == len(parallel_diagnostics) == 2
+    assert len(serial_diagnostics) == len(parallel_diagnostics) == 5
 
 
 def test_step7_definitive_identity_and_namespace_cannot_fall_back() -> None:
