@@ -39,6 +39,7 @@ from rate.revision.eeg_gatekeeper import (
     gate_outcome,
     load_primary_negative_epoch_cube,
     null_maximum,
+    prepare_partner_rate_metadata,
     prepare_self_rate_metadata,
     run_resumable_null_batches,
     signed_two_sided_tfce,
@@ -91,12 +92,22 @@ OUTPUT_NAMES = (
     "self_rate_sensor_time_maps.npz",
     "self_rate_gatekeeper_summary.json",
 )
+PARTNER_OUTPUT_NAMES = tuple(
+    name.replace("self_rate", "partner_rate") for name in OUTPUT_NAMES
+)
+
+STEP7_DEFINITIVE_RUN_ID = (
+    "self-rate-eeg-gatekeeper__primary-no-epoch-correction__"
+    "common-case-4747-negative-time-64x128__self-rate-partial-t-two-sided-tfce__"
+    "definitive__cfg-e4af4a5a352e__run-1f345c1b9030"
+)
+STEP7_DEFINITIVE_CONFIG_SHA256 = (
+    "e4af4a5a352e322488a882e86d9636d5d0dfaf37e98b959311829f14a174d009"
+)
 
 STEP7_LEVELS = frozenset((RunLevel.INTERMEDIATE, RunLevel.DEFINITIVE))
 MAX_PERMUTATION_WORKERS = 5
-AUTHORIZED_PARALLEL_RESUME_SOURCE_COMMIT = (
-    "cf74a06a7230fb2f83853fb2a1c5cc6c07a942fc"
-)
+AUTHORIZED_PARALLEL_RESUME_SOURCE_COMMIT = "cf74a06a7230fb2f83853fb2a1c5cc6c07a942fc"
 _PARALLEL_WORKER_STATE: dict[str, Any] | None = None
 
 
@@ -150,8 +161,10 @@ def _default_paths(revision_root: Path) -> tuple[Path, Path, Path, Path]:
     return canonical, epoch_index, validation, producer_manifest
 
 
-def _output_mapping(paths: tuple[Path, ...]) -> dict[str, Path]:
-    return dict(zip(OUTPUT_NAMES, paths, strict=True))
+def _output_mapping(
+    paths: tuple[Path, ...], output_names: tuple[str, ...] = OUTPUT_NAMES
+) -> dict[str, Path]:
+    return dict(zip(output_names, paths, strict=True))
 
 
 def _step7_stage(revision_config, level: RunLevel) -> Mapping[str, Any]:
@@ -174,17 +187,29 @@ def _reporting_status(level: RunLevel) -> str:
     )
 
 
-def _validate_execution_amendment(args: Namespace, level: RunLevel) -> None:
+def _validate_execution_amendment(
+    args: Namespace, level: RunLevel, *, partner_rate: bool = False
+) -> None:
     workers = int(args.permutation_workers)
     if workers < 1 or workers > MAX_PERMUTATION_WORKERS:
         raise RevisionConfigError(
             f"Step 7 permits 1-{MAX_PERMUTATION_WORKERS} permutation workers."
         )
+    if partner_rate:
+        if level is not RunLevel.INTERMEDIATE:
+            raise RevisionConfigError(
+                "Step 8 permits only the 1,000-permutation intermediate level."
+            )
+        if getattr(args, "resume_from_implementation_commit", None) is not None:
+            raise RevisionConfigError(
+                "Step 8 does not authorize an implementation-commit resume handoff."
+            )
+        return
     if workers > 1 and level is not RunLevel.DEFINITIVE:
         raise RevisionConfigError(
             "Concurrent permutation workers are authorized only for definitive Step 7."
         )
-    source_commit = args.resume_from_implementation_commit
+    source_commit = getattr(args, "resume_from_implementation_commit", None)
     if source_commit is not None:
         if not args.resume:
             raise RevisionConfigError(
@@ -211,9 +236,7 @@ def _initialize_parallel_permutation_worker(
     """Attach one spawned worker to read-only reduced-state arrays."""
     global _PARALLEL_WORKER_STATE
     _PARALLEL_WORKER_STATE = {
-        "fitted_values": np.load(
-            fitted_values_path, mmap_mode="r", allow_pickle=False
-        ),
+        "fitted_values": np.load(fitted_values_path, mmap_mode="r", allow_pickle=False),
         "residuals": np.load(residuals_path, mmap_mode="r", allow_pickle=False),
         "model_metadata": model_metadata,
         "formula": formula,
@@ -312,9 +335,7 @@ def _parallel_batch_evaluator(
                 results = list(
                     executor.map(_evaluate_parallel_permutation, tasks, chunksize=1)
                 )
-                expected_indices = list(
-                    range(batch_start, batch_start + len(row_maps))
-                )
+                expected_indices = list(range(batch_start, batch_start + len(row_maps)))
                 actual_indices = [index for index, _, _ in results]
                 if actual_indices != expected_indices:
                     raise RevisionConfigError(
@@ -322,9 +343,7 @@ def _parallel_batch_evaluator(
                     )
                 for _, _, diagnostics in results:
                     diagnostics_callback(diagnostics)
-                return np.asarray(
-                    [maximum for _, maximum, _ in results], dtype=float
-                )
+                return np.asarray([maximum for _, maximum, _ in results], dtype=float)
 
             yield evaluate
 
@@ -408,6 +427,87 @@ def _validate_completed_intermediate_manifest(
     }
 
 
+def _validate_completed_step7_definitive_manifest(
+    revision_config, revision_root: Path
+) -> Mapping[str, Any]:
+    """Prove the completed Step 7 run remains intact and scientifically compatible."""
+    manifest_path = (
+        revision_root
+        / RunLevel.DEFINITIVE.directory_name
+        / STEP7_DEFINITIVE_RUN_ID
+        / "manifests"
+        / f"{STEP7_DEFINITIVE_RUN_ID}__run_provenance_manifest.json"
+    )
+    if not manifest_path.is_file():
+        raise RevisionConfigError(
+            "Step 8 requires the completed definitive Step 7 provenance manifest."
+        )
+    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    validate_manifest_payload(payload)
+    if (
+        payload.get("run_identity") != STEP7_DEFINITIVE_RUN_ID
+        or payload.get("configuration", {}).get("sha256")
+        != STEP7_DEFINITIVE_CONFIG_SHA256
+        or payload.get("scientific_design", {}).get("permutation_count") != 5000
+        or payload.get("lifecycle", {}).get("status") != "success"
+        or not payload.get("lifecycle", {}).get("complete")
+    ):
+        raise RevisionConfigError(
+            "Completed Step 7 manifest identity, configuration, count, or status changed."
+        )
+    recorded_outputs = payload.get("outputs", [])
+    if not recorded_outputs:
+        raise RevisionConfigError("Completed Step 7 manifest records no outputs.")
+    for item in recorded_outputs:
+        path = Path(str(item.get("canonical_path", "")))
+        if not item.get("exists") or not path.is_file():
+            raise RevisionConfigError(f"Completed Step 7 output is missing: {path}.")
+        current = identify_input(path, force_hash=True).as_dict()
+        if current.get("sha256") != item.get("sha256"):
+            raise RevisionConfigError(f"Completed Step 7 output hash changed: {path}.")
+
+    old_revision = payload["configuration"]["snapshot"]["cercor_revision_2026"]
+    current_revision = revision_config.revision
+    protected_paths = (
+        ("population", "common_case"),
+        ("eeg_time",),
+        ("epoch_variants", "variants", "primary_no_epoch_correction"),
+        ("inference", "permutation_scheme"),
+        ("inference", "tfce"),
+        ("inference", "permutation_stages"),
+        ("eeg_models", "scaling"),
+        ("eeg_models", "self_rate_primary"),
+    )
+
+    def resolve(mapping: Mapping[str, Any], path: tuple[str, ...]) -> Any:
+        value: Any = mapping
+        for key in path:
+            value = value[key]
+        return value
+
+    changed = [
+        ".".join(path)
+        for path in protected_paths
+        if resolve(old_revision, path) != resolve(current_revision, path)
+    ]
+    if changed:
+        raise RevisionConfigError(
+            f"Step 7 scientific configuration changed in protected paths: {changed}."
+        )
+    return {
+        "status": "ok",
+        "manifest_path": str(manifest_path),
+        "run_identity": STEP7_DEFINITIVE_RUN_ID,
+        "configuration_sha256": STEP7_DEFINITIVE_CONFIG_SHA256,
+        "permutation_count": 5000,
+        "recorded_output_count": len(recorded_outputs),
+        "all_recorded_output_hashes_match": True,
+        "step7_scientific_configuration_resolves_identically": True,
+        "protected_configuration_paths": [".".join(path) for path in protected_paths],
+        "current_configuration_addition_is_step8_only": True,
+    }
+
+
 def _write_manifest(path: Path, payload: Mapping[str, Any]) -> None:
     validate_manifest_payload(payload)
     atomic_write_bytes(
@@ -470,6 +570,8 @@ def _load_or_create_manifest(
     args: Namespace,
     plan,
     scientific: ScientificRunMetadata,
+    command_name: str = "cercor-run-self-rate-eeg",
+    partner_rate: bool = False,
 ) -> tuple[dict[str, Any], float]:
     started = time.monotonic()
     if args.resume:
@@ -489,7 +591,8 @@ def _load_or_create_manifest(
         current_commit = str(plan.git_state.commit_hash)
         if original_commit != current_commit:
             if (
-                args.resume_from_implementation_commit != original_commit
+                getattr(args, "resume_from_implementation_commit", None)
+                != original_commit
                 or original_commit != AUTHORIZED_PARALLEL_RESUME_SOURCE_COMMIT
             ):
                 raise RevisionConfigError(
@@ -506,7 +609,7 @@ def _load_or_create_manifest(
             history = payload.setdefault("implementation_resume_history", [])
             if not history or history[-1] != handoff:
                 history.append(handoff)
-        elif args.resume_from_implementation_commit is not None:
+        elif getattr(args, "resume_from_implementation_commit", None) is not None:
             raise RevisionConfigError(
                 "Implementation-commit handoff was supplied without a commit change."
             )
@@ -523,7 +626,12 @@ def _load_or_create_manifest(
         payload["warnings"].append("Deterministic run resumed from atomic checkpoint.")
         _write_manifest(plan.manifest_path, payload)
         return payload, started
-    if plan.spec.permutation_level is RunLevel.INTERMEDIATE:
+    if partner_rate:
+        stage_warning = (
+            "Step 8 is an intermediate 1,000-permutation gate; no definitive "
+            "partner-rate run is authorized here."
+        )
+    elif plan.spec.permutation_level is RunLevel.INTERMEDIATE:
         stage_warning = "Intermediate 1,000-permutation result is provisional and not manuscript-final."
     else:
         stage_warning = (
@@ -536,7 +644,7 @@ def _load_or_create_manifest(
         git_state=plan.git_state,
         input_identities=plan.input_identities,
         planned_outputs=plan.output_paths,
-        command="rate cercor-run-self-rate-eeg",
+        command=f"rate {command_name}",
         arguments=[
             "--config",
             str(args.config),
@@ -570,7 +678,13 @@ def _load_or_create_manifest(
     return payload, started
 
 
-def _resume_plan(config, spec, repository_root: Path, input_paths: list[Path]):
+def _resume_plan(
+    config,
+    spec,
+    repository_root: Path,
+    input_paths: list[Path],
+    output_names: tuple[str, ...] = OUTPUT_NAMES,
+):
     """Rebuild the deterministic plan while allowing only same-run existing paths."""
     from rate.revision.identity import build_run_identity
     from rate.revision.planning import RevisionRunPlan
@@ -586,7 +700,7 @@ def _resume_plan(config, spec, repository_root: Path, input_paths: list[Path]):
             logical_name=name,
             must_not_exist=False,
         )
-        for name in OUTPUT_NAMES
+        for name in output_names
     )
     manifest = guard.manifest_path(
         run_identity=run_identity, level=spec.permutation_level, must_not_exist=False
@@ -617,7 +731,45 @@ def _resume_plan(config, spec, repository_root: Path, input_paths: list[Path]):
     )
 
 
+def _historical_partner_comparison(
+    components: list[Mapping[str, Any]], *, interval_s: tuple[float, float]
+) -> Mapping[str, Any]:
+    """Classify only temporal overlap with the historical descriptive window."""
+    start, end = map(float, interval_s)
+    overlapping = [
+        index
+        for index, component in enumerate(components)
+        if float(component["time_range_s"][1]) >= start
+        and float(component["time_range_s"][0]) <= end
+    ]
+    if overlapping:
+        label = "reproduces_historical_time_window_at_corrected_level"
+        reason = (
+            "At least one corrected component overlaps the historical -0.8 to "
+            "-0.4 s window; its listed channels provide the descriptive spatial comparison."
+        )
+    else:
+        label = "weakens_historical_corrected_spatiotemporal_claim"
+        reason = "No corrected component overlaps the historical -0.8 to -0.4 s window."
+    return {
+        "label": label,
+        "reason": reason,
+        "overlapping_component_indices": overlapping,
+        "contradiction_not_inferred_without_a_frozen_historical_sign_map": True,
+    }
+
+
 def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
+    return run_rate_eeg_gatekeeper(args, config, partner_rate=False)
+
+
+def run_rate_eeg_gatekeeper(
+    args: Namespace,
+    config: Mapping[str, Any] | None = None,
+    *,
+    partner_rate: bool,
+) -> int:
+    """Run the shared protected EEG gatekeeper for Step 7 or Step 8."""
     del config
     plan = None
     manifest_payload: dict[str, Any] | None = None
@@ -629,12 +781,26 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
                 "--dry-run and --execute-study are mutually exclusive."
             )
         level = RunLevel(args.level)
-        _validate_execution_amendment(args, level)
+        _validate_execution_amendment(args, level, partner_rate=partner_rate)
         stage = _step7_stage(revision_config, level)
+        output_names = PARTNER_OUTPUT_NAMES if partner_rate else OUTPUT_NAMES
+        output_prefix = "partner_rate" if partner_rate else "self_rate"
+        command_name = (
+            "cercor-run-partner-rate-eeg"
+            if partner_rate
+            else "cercor-run-self-rate-eeg"
+        )
         revision_root = Path(revision_config.revision["paths"]["revised_output_root"])
         intermediate_proof = (
             _validate_completed_intermediate_manifest(revision_config, revision_root)
             if level is RunLevel.DEFINITIVE
+            else None
+        )
+        step7_compatibility = (
+            _validate_completed_step7_definitive_manifest(
+                revision_config, revision_root
+            )
+            if partner_rate
             else None
         )
         default_canonical, default_index, default_validation, producer_manifest = (
@@ -657,9 +823,14 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             epoch_index=epoch_index,
             transformation_validation=transformation,
         )
-        model_metadata, scaling = prepare_self_rate_metadata(
-            canonical, config=revision_config
-        )
+        if partner_rate:
+            model_metadata, scaling = prepare_partner_rate_metadata(
+                canonical, config=revision_config
+            )
+        else:
+            model_metadata, scaling = prepare_self_rate_metadata(
+                canonical, config=revision_config
+            )
         channels = tuple(str(value) for value in compatibility["channels"])
         adjacency = build_biosemi64_adjacency(
             channels,
@@ -671,7 +842,8 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             expected_event_ids=model_metadata["event_id"].astype(str).tolist(),
         )
         n_permutations = int(stage["n_permutations"])
-        seed = int(stage["seeds"]["self_rate"])
+        seed_contrast = "other_rate" if partner_rate else "self_rate"
+        seed = int(stage["seeds"][seed_contrast])
         schedule = generate_permutation_schedule(
             blocks, n_permutations=n_permutations, seed=seed
         )
@@ -686,22 +858,38 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
                 for value in dict.fromkeys(epoch_index["epoch_file"].astype(str))
             ),
         ]
+        if step7_compatibility is not None:
+            input_paths.append(Path(step7_compatibility["manifest_path"]))
         spec = RevisionRunSpec(
-            analysis_name="self_rate_eeg_gatekeeper",
+            analysis_name=(
+                "partner_rate_eeg_gatekeeper"
+                if partner_rate
+                else "self_rate_eeg_gatekeeper"
+            ),
             preprocessing_variant="primary_no_epoch_correction",
             sample_id="common_case_4747_negative_time_64x128",
-            model_or_contrast_id="self_rate_partial_t_two_sided_tfce",
+            model_or_contrast_id=(
+                "adjacent_partner_rate_partial_t_two_sided_tfce"
+                if partner_rate
+                else "self_rate_partial_t_two_sided_tfce"
+            ),
             permutation_level=level,
         )
         plan = (
-            _resume_plan(revision_config, spec, Path.cwd(), input_paths)
+            _resume_plan(
+                revision_config,
+                spec,
+                Path.cwd(),
+                input_paths,
+                output_names,
+            )
             if args.resume
             else plan_revision_run(
                 config=revision_config,
                 spec=spec,
                 repository_root=Path.cwd(),
                 input_paths=input_paths,
-                output_names=OUTPUT_NAMES,
+                output_names=output_names,
                 require_permutation_backend=level is not RunLevel.DEFINITIVE,
             )
         )
@@ -713,7 +901,14 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
                     "step7_backend_proven_by_completed_intermediate_run",
                 ),
             )
-        primary = revision_config.revision["eeg_models"]["self_rate_primary"]
+        model_key = "partner_rate_primary" if partner_rate else "self_rate_primary"
+        primary = revision_config.revision["eeg_models"][model_key]
+        self_primary = revision_config.revision["eeg_models"]["self_rate_primary"]
+        numerical_fitting = self_primary["numerical_fitting"]
+        map_representation = dict(self_primary["map_representation"])
+        if partner_rate:
+            map_representation["beta_units"] = primary["beta_units"]
+        stationarity_settings = self_primary["stationarity_diagnostics"]
         full_engine_formula = to_lmeeeg_formula(primary["full_formula"])
         reduced_engine_formula = to_lmeeeg_formula(primary["reduced_formula"])
         compatibility = dict(compatibility)
@@ -725,17 +920,19 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             "engine_reduced_formula": reduced_engine_formula,
             "only_symbolic_outcome_name_changed": True,
         }
-        compatibility["response_numerical_fitting"] = primary["numerical_fitting"]
+        compatibility["response_numerical_fitting"] = numerical_fitting
         if intermediate_proof is not None:
             compatibility["definitive_entry_gate"] = intermediate_proof
+        if step7_compatibility is not None:
+            compatibility["completed_step7_compatibility"] = step7_compatibility
         display = plan.as_dict()
-        display["step7_assertions"] = {
+        display["step8_assertions" if partner_rate else "step7_assertions"] = {
             "study_eeg_loaded": False,
             "model_fitted": False,
             "reporting_level": level.value,
             "reporting_status": _reporting_status(level),
             "rows": len(model_metadata),
-            "map_shape": primary["map_representation"]["shape"],
+            "map_shape": map_representation["shape"],
             "full_formula": primary["full_formula"],
             "reduced_formula": primary["reduced_formula"],
             "n_permutations": n_permutations,
@@ -744,7 +941,7 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             "adjacency": adjacency.audit,
             "tfce": revision_config.revision["inference"]["tfce"],
             "upstream_compatibility": compatibility,
-            "response_numerical_fitting": primary["numerical_fitting"],
+            "response_numerical_fitting": numerical_fitting,
             "permutation_workers": int(args.permutation_workers),
             "estimated_peak_array_memory_gib": (
                 3.0 + 2.0 * (int(args.permutation_workers) - 1)
@@ -762,7 +959,25 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             raise RevisionConfigError(
                 "Study EEG execution requires the clean revision branch."
             )
-        outputs = _output_mapping(plan.output_paths)
+        outputs = _output_mapping(plan.output_paths, output_names)
+        tested_predictor = str(primary["tested_predictor"])
+        fixed_effects = (
+            (
+                "partner_rate",
+                "latency",
+                "partner_duration_s",
+                "time_within_run",
+                "run",
+            )
+            if partner_rate
+            else (
+                "self_rate",
+                "latency",
+                "duration_s",
+                "time_within_run",
+                "run",
+            )
+        )
         scientific = ScientificRunMetadata(
             ordered_event_ids_sha256=EXPECTED_ORDERED_EVENT_IDS_SHA256,
             total_trials=len(model_metadata),
@@ -770,17 +985,11 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             dyads=int(canonical["dyad_id"].nunique()),
             model_formula=primary["full_formula"],
             null_or_reduced_formula=primary["reduced_formula"],
-            fixed_effects=(
-                "self_rate",
-                "latency",
-                "duration_s",
-                "time_within_run",
-                "run",
-            ),
+            fixed_effects=fixed_effects,
             random_effects=("participant_random_intercept_lmeeeg_approximation",),
             predictor_scaling={
                 **scaling,
-                "response_numerical_fitting": primary["numerical_fitting"],
+                "response_numerical_fitting": numerical_fitting,
             },
             permutation_method=SCHEDULE_ALGORITHM,
             exchangeability_blocks=("subject_id", "run"),
@@ -789,12 +998,18 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             sensor_adjacency_identity=str(adjacency.audit["sensor_matrix_sha256"]),
         )
         manifest_payload, manifest_started = _load_or_create_manifest(
-            args=args, plan=plan, scientific=scientific
+            args=args,
+            plan=plan,
+            scientific=scientific,
+            command_name=command_name,
+            partner_rate=partner_rate,
         )
-        write_json(outputs["self_rate_compatibility_proof.json"], compatibility)
-        write_json(outputs["self_rate_adjacency_audit.json"], adjacency.audit)
-        schedule_path = outputs["self_rate_permutation_schedule.npz"]
-        schedule_metadata_path = outputs["self_rate_permutation_schedule_metadata.json"]
+        write_json(outputs[f"{output_prefix}_compatibility_proof.json"], compatibility)
+        write_json(outputs[f"{output_prefix}_adjacency_audit.json"], adjacency.audit)
+        schedule_path = outputs[f"{output_prefix}_permutation_schedule.npz"]
+        schedule_metadata_path = outputs[
+            f"{output_prefix}_permutation_schedule_metadata.json"
+        ]
         if schedule_path.exists() or schedule_metadata_path.exists():
             if not args.resume or not (
                 schedule_path.exists() and schedule_metadata_path.exists()
@@ -822,10 +1037,10 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             model_metadata,
             reduced_formula=reduced_engine_formula,
             group_column="subject_id",
-            numerical_fitting=primary["numerical_fitting"],
+            numerical_fitting=numerical_fitting,
         )
         _write_feature_diagnostics(
-            outputs["self_rate_reduced_fit_diagnostics.json"],
+            outputs[f"{output_prefix}_reduced_fit_diagnostics.json"],
             role="reduced_model",
             summary=reduced.diagnostics,
             table=reduced.feature_diagnostics,
@@ -833,32 +1048,32 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
         stationarity = stationarity_diagnostics(
             reduced.residuals,
             blocks=blocks.blocks,
-            thresholds=primary["stationarity_diagnostics"]["thresholds"],
-            severe_fraction=float(
-                primary["stationarity_diagnostics"]["severe_warning_fraction"]
-            ),
+            thresholds=stationarity_settings["thresholds"],
+            severe_fraction=float(stationarity_settings["severe_warning_fraction"]),
         )
-        write_json(outputs["self_rate_stationarity_diagnostics.json"], stationarity)
+        write_json(
+            outputs[f"{output_prefix}_stationarity_diagnostics.json"], stationarity
+        )
         observed = fit_full_model_maps(
             response,
             model_metadata,
             formula=full_engine_formula,
-            effect=primary["tested_predictor"],
-            numerical_fitting=primary["numerical_fitting"],
+            effect=tested_predictor,
+            numerical_fitting=numerical_fitting,
         )
         _write_feature_diagnostics(
-            outputs["self_rate_observed_fit_diagnostics.json"],
+            outputs[f"{output_prefix}_observed_fit_diagnostics.json"],
             role="observed_full_model",
             summary=observed.diagnostics,
             table=observed.feature_diagnostics,
         )
         expected_reduced_columns = tuple(
-            name
-            for name in observed.column_names
-            if name != primary["tested_predictor"]
+            name for name in observed.column_names if name != tested_predictor
         )
         if reduced.fixed_column_names != expected_reduced_columns:
-            raise RevisionConfigError("Reduced design does not remove only self_rate.")
+            raise RevisionConfigError(
+                f"Reduced design does not remove only {tested_predictor}."
+            )
         nuisance_indices = [
             observed.column_names.index(name) for name in expected_reduced_columns
         ]
@@ -878,7 +1093,7 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
         )
 
         permutation_diagnostics_path = outputs[
-            "self_rate_permutation_fit_diagnostics.json"
+            f"{output_prefix}_permutation_fit_diagnostics.json"
         ]
         permutation_fit_summaries: list[Mapping[str, Any]] = []
         if args.resume and permutation_diagnostics_path.exists():
@@ -888,7 +1103,7 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             permutation_fit_summaries = list(
                 saved_permutation_diagnostics["permutation_fit_summaries"]
             )
-            checkpoint_path = outputs["self_rate_permutation_checkpoint.npz"]
+            checkpoint_path = outputs[f"{output_prefix}_permutation_checkpoint.npz"]
             completed = 0
             if checkpoint_path.exists():
                 with np.load(checkpoint_path, allow_pickle=False) as stored:
@@ -910,10 +1125,10 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
                 permuted,
                 model_metadata,
                 formula=full_engine_formula,
-                effect=primary["tested_predictor"],
+                effect=tested_predictor,
                 expected_design=observed.design_matrix,
                 expected_columns=observed.column_names,
-                numerical_fitting=primary["numerical_fitting"],
+                numerical_fitting=numerical_fitting,
                 diagnostics_callback=record_permutation_diagnostics,
             )
 
@@ -946,7 +1161,7 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             effect=primary["tested_predictor"],
             expected_design=observed.design_matrix,
             expected_columns=observed.column_names,
-            numerical_fitting=primary["numerical_fitting"],
+            numerical_fitting=numerical_fitting,
             adjacency=adjacency.combined,
             tfce_parameters=tfce_parameters,
             diagnostics_callback=record_permutation_diagnostics,
@@ -955,7 +1170,7 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
                 schedule=schedule,
                 statistic_for_row_map=statistic_for_row_map,
                 tfce_for_statistic=tfce_for_statistic,
-                checkpoint_path=outputs["self_rate_permutation_checkpoint.npz"],
+                checkpoint_path=outputs[f"{output_prefix}_permutation_checkpoint.npz"],
                 batch_size=args.batch_size,
                 resume=args.resume,
                 before_checkpoint=save_permutation_diagnostics,
@@ -974,7 +1189,7 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
         )
         minimum_p = float(np.min(corrected_p))
         atomic_save_npz(
-            outputs["self_rate_sensor_time_maps.npz"],
+            outputs[f"{output_prefix}_sensor_time_maps.npz"],
             beta_v=observed.beta,
             standard_error_v=observed.standard_error,
             partial_t=observed.t,
@@ -1005,8 +1220,8 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
                 "corrected_p": numeric_array_hash(corrected_p),
                 "null_maxima": numeric_array_hash(null_maxima),
             },
-            "units": primary["map_representation"],
-            "response_numerical_fitting": primary["numerical_fitting"],
+            "units": map_representation,
+            "response_numerical_fitting": numerical_fitting,
             "execution_backend": {
                 "permutation_workers": int(args.permutation_workers),
                 "worker_start_method": (
@@ -1037,7 +1252,36 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             "stationarity": stationarity,
             "scaling": scaling,
         }
-        write_json(outputs["self_rate_gatekeeper_summary.json"], summary)
+        if partner_rate:
+            outcome = summary["gate_outcome"]
+            recommendation_key = (
+                "inconclusive_boundary"
+                if outcome == "inconclusive_boundary_zone"
+                else outcome
+            )
+            recommendation = primary["intermediate_gate"]["escalation_recommendation"][
+                recommendation_key
+            ]
+            summary["selected_partner_ipu_validation"] = {
+                "rate_reconstructed_from_selected_ipu": True,
+                "duration_from_same_selected_ipu": True,
+                "latency_from_same_selected_ipu_offset": True,
+                "latency_class_counts": scaling["latency_class_counts"],
+            }
+            summary["historical_comparison"] = {
+                **primary["historical_comparison"],
+                "classification_is_descriptive": True,
+                "classification": _historical_partner_comparison(
+                    components,
+                    interval_s=tuple(primary["historical_comparison"]["interval_s"]),
+                ),
+            }
+            summary["escalation_recommendation"] = {
+                "gate_classification": outcome,
+                "recommendation": recommendation,
+                "recommendation_only_no_escalation_executed": True,
+            }
+        write_json(outputs[f"{output_prefix}_gatekeeper_summary.json"], summary)
         _finish_manifest(
             plan.manifest_path,
             manifest_payload,
@@ -1071,8 +1315,8 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
                 "run_identity": plan.run_identity,
                 "manifest": str(plan.manifest_path),
                 "summary": str(
-                    _output_mapping(plan.output_paths)[
-                        "self_rate_gatekeeper_summary.json"
+                    _output_mapping(plan.output_paths, output_names)[
+                        f"{output_prefix}_gatekeeper_summary.json"
                     ]
                 ),
             },
