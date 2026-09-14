@@ -195,6 +195,51 @@ def test_loads_frozen_revision_configuration() -> None:
     }
     assert numerical["optimizer"]["sequence"] == ["lbfgs", "bfgs", "cg"]
     assert numerical["optimizer"]["maxiter"] == 2000
+    partner = config.revision["eeg_models"]["partner_rate_primary"]
+    assert partner["full_formula"] == (
+        "EEG ~ partner_rate + latency + partner_duration_s + time_within_run + run "
+        "+ (1 | subject_id)"
+    )
+    assert partner["reduced_formula"] == (
+        "EEG ~ latency + partner_duration_s + time_within_run + run "
+        "+ (1 | subject_id)"
+    )
+    assert partner["intermediate_gate"] == {
+        "n_permutations": 1000,
+        "seed": 2026090322,
+        "minimum_possible_p": "1 / 1001",
+        "provisional_pass": "minimum_corrected_p <= 0.05",
+        "inconclusive_boundary": "0.05 < minimum_corrected_p <= 0.10",
+        "provisional_failure": "minimum_corrected_p > 0.10",
+        "escalation_recommendation_only": True,
+        "prohibit_5000_permutation_execution": True,
+        "manuscript_status": "intermediate_result_not_final",
+        "escalation_recommendation": {
+            "provisional_pass": "recommend_later_definitive_escalation_for_final_precision",
+            "inconclusive_boundary": "recommend_later_definitive_escalation_to_resolve_boundary",
+            "provisional_failure": "do_not_recommend_escalation_because_1000_permutations_are_adequate_above_0.10",
+        },
+    }
+
+
+def test_partner_rate_formula_and_selected_ipu_binding_cannot_drift(
+    tmp_path: Path,
+) -> None:
+    def mutate_formula(payload: dict) -> None:
+        payload["cercor_revision_2026"]["eeg_models"]["partner_rate_primary"][
+            "full_formula"
+        ] = "EEG ~ partner_rate + latency + duration_s + (1 | subject_id)"
+
+    with pytest.raises(RevisionConfigError, match="full_formula"):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate_formula))
+
+    def mutate_binding(payload: dict) -> None:
+        payload["cercor_revision_2026"]["eeg_models"]["partner_rate_primary"][
+            "source_columns"
+        ]["partner_duration_s"] = "self_duration_s"
+
+    with pytest.raises(RevisionConfigError, match="partner_duration_s"):
+        load_cercor_revision_config(_write_mutated_config(tmp_path, mutate_binding))
 
 
 def test_self_rate_tfce_step_cannot_drift(tmp_path: Path) -> None:

@@ -402,9 +402,67 @@ checkpoint/diagnostic alignment.
 
 The primary self-rate, other-rate, joint, direct-contrast, nested, and variance-partition models share the exact 4,747 common-case rows. EEG rate predictors and continuous nuisance predictors are pooled z-scores over that final common sample. `run` remains unstandardised numeric progression.
 
-The primary nuisance covariates are latency, upcoming self-IPU duration, time within run, and numeric run progression. A participant random intercept is represented through the documented lmeEEG approximation. It must not be described as a full sensor-wise mixed model or as including random slopes.
+For the self-rate model, the primary nuisance covariates are latency, upcoming
+self-IPU duration, time within run, and numeric run progression. Upcoming self-IPU
+duration remains in that model to distinguish rate-associated activity from
+activity associated with total upcoming utterance duration. A prespecified
+sensitivity model omits duration because duration is mechanically related to
+`self_rate`.
 
-Upcoming self-IPU duration remains in the primary EEG nuisance model to distinguish rate-associated activity from activity associated with total upcoming utterance duration. A prespecified sensitivity model omits duration because duration is mechanically related to `self_rate`.
+For all primary EEG models, a participant random intercept is represented through
+the documented lmeEEG approximation. It must not be described as a full sensor-wise
+mixed model or as including random slopes.
+
+### Prospective Step 8 adjacent partner-rate gatekeeper amendment — 2026-09-14
+
+This amendment was made before any Step 8 partner-rate EEG model call or result was
+examined. It resolves the previous omission of a partner-rate-specific formula and
+the resulting ambiguity in the general nuisance-covariate wording. The decisions
+were specified prospectively for Step 8 and were not informed by a partner-rate EEG
+map.
+
+For each of the 4,747 common-case self-speech events, `partner_rate` is the syllable
+count divided by total duration of the exact selected adjacent partner IPU recorded
+by `selected_other_ipu_id`; `partner_duration_s` is the total duration of that same
+IPU. The implementation must verify the shared selected-IPU identity and reconstruct
+the rate from its syllable count and duration. `latency` remains self-IPU onset minus
+that selected partner-IPU offset. Negative-, zero-, and positive-latency trials are
+all retained.
+
+The full model is:
+
+```text
+EEG ~ partner_rate + latency + partner_duration_s
+    + time_within_run + run
+    + (1 | subject_id)
+```
+
+The reduced model is identical except that it omits only the `partner_rate` fixed
+effect:
+
+```text
+EEG ~ latency + partner_duration_s
+    + time_within_run + run
+    + (1 | subject_id)
+```
+
+This partner-duration choice replaces the earlier ambiguous application of upcoming
+self-IPU duration to the partner-rate model; it does not alter the frozen self-rate
+model. Predictor scaling, response scaling, estimator and optimizer policy,
+acceptance and diagnostic rules, sensor-time domain, adjacency, TFCE, circular
+residual-shift algorithm, corrected-p calculation, and component summarization are
+otherwise identical to the successful definitive Step 7 analysis.
+
+Step 8 is an intermediate gate with exactly 1,000 unique nonidentity schedules and
+the already-frozen other-rate seed `2026090322`. No Step 8 command may request or
+run 5,000 permutations. A provisional pass recommends later definitive escalation
+for final precision; an inconclusive boundary recommends later definitive escalation
+to resolve that boundary; and a provisional failure above 0.10 does not recommend
+escalation because 1,000 permutations are adequate at that distance from the gate.
+This is a recommendation only: escalation is not executed in Step 8. Comparison with
+the originally reported
+posterior effect around -0.8 to -0.4 s is descriptive only and may not select
+channels or times or change any method.
 
 ## 7. Partner-overlap controls
 

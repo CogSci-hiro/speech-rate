@@ -246,12 +246,12 @@ def test_step7_definitive_identity_and_namespace_cannot_fall_back() -> None:
     assert definitive_identity == (
         "self-rate-eeg-gatekeeper__primary-no-epoch-correction__"
         "common-case-4747-negative-time-64x128__self-rate-partial-t-two-sided-tfce__"
-        "definitive__cfg-e4af4a5a352e__run-1f345c1b9030"
+        "definitive__cfg-d161114bdbf2__run-1035ca4ee5e0"
     )
     assert intermediate_identity == (
         "self-rate-eeg-gatekeeper__primary-no-epoch-correction__"
         "common-case-4747-negative-time-64x128__self-rate-partial-t-two-sided-tfce__"
-        "intermediate__cfg-e4af4a5a352e__run-213d39a8f9dc"
+        "intermediate__cfg-d161114bdbf2__run-bb909bde7e6a"
     )
     assert "__definitive__" in definitive_identity
     assert definitive_identity != intermediate_identity

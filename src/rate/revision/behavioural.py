@@ -42,7 +42,7 @@ EXPECTED_PRODUCER_CONFIG_SHA256 = (
     "d7082225dc85c8b88b59e2d33a392efb2e8380634d4860215876752706b27759"
 )
 EXPECTED_CURRENT_CONFIG_SHA256 = (
-    "e4af4a5a352e322488a882e86d9636d5d0dfaf37e98b959311829f14a174d009"
+    "d161114bdbf28cedae7aa891d0c399fc02cfd731ed8fc01e3290bbe23e5a0594"
 )
 EXPECTED_PRIMARY_ROWS = 4747
 EXPECTED_LAG2_ROWS = 4642
@@ -375,6 +375,7 @@ def build_compatibility_proof(
         "behavioural.local_specificity.comparison_sample_observations",
         "behavioural.local_specificity.incremental_marginal_r2",
         "eeg_models.self_rate_primary.numerical_fitting",
+        "eeg_models.partner_rate_primary",
         "provenance_manifest.required_fields",
     )
     unexpected_changes = [
@@ -409,6 +410,7 @@ def build_compatibility_proof(
             "uniform cyclic permutation amendment (EEG inference only)",
             "behavioural optimizer, convergence, singularity, inference-reporting, and diagnostic implementation controls",
             "withdrawal marker for non-frozen standalone lag-2 comparisons",
+            "prospective Step 8 adjacent partner-rate EEG model specification",
         ],
         "canonical_identity": {
             "canonical_table_sha256": EXPECTED_CANONICAL_TABLE_SHA256,

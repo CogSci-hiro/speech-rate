@@ -19,10 +19,10 @@ DEFAULT_REVISION_CONFIG_PATH = Path("config/cercor_revision_2026.yaml")
 # are intentionally excluded: semantic constraints below provide useful errors,
 # while this fingerprint catches missing, unknown, and mistyped fields everywhere.
 FROZEN_STRUCTURE_SHA256 = (
-    "4a222d4311b487c9ca353048cfa1eabf643284e322f338d56d8d187812e83902"
+    "9e7c1e0f22ae10ea9618177aea70c25666de27b7610ef4b43be64a9619394f4b"
 )
 FROZEN_SCIENTIFIC_SETTINGS_SHA256 = (
-    "90a88e8b2b12572f1705b833c5f08e10167586da1b06a13017c569574cfbcc47"
+    "2f4e7c97ec73e7650e6593dcc1f27b382418fd665b563ce867d17071b6596f55"
 )
 
 FROZEN_VARIANTS = {
@@ -262,6 +262,7 @@ def _validate_scientific_invariants(revision: Mapping[str, Any]) -> None:
     _validate_epoch_variants(revision)
     _validate_permutations(revision)
     _validate_self_rate_eeg_inference(revision)
+    _validate_partner_rate_eeg_inference(revision)
     _validate_direct_contrast(revision)
     _validate_local_specificity(revision)
     _validate_behavioural_inference_controls(revision)
@@ -588,6 +589,71 @@ def _validate_self_rate_eeg_inference(revision: Mapping[str, Any]) -> None:
         "eeg_models.self_rate_primary.stationarity_diagnostics.thresholds",
         expected_stationarity,
     )
+
+
+def _validate_partner_rate_eeg_inference(revision: Mapping[str, Any]) -> None:
+    """Reject drift from the prospective Step 8 partner-rate amendment."""
+    expected = {
+        "eeg_models.partner_rate_primary.amendment.date": "2026-09-14",
+        "eeg_models.partner_rate_primary.amendment.timing": "before_any_step8_partner_rate_eeg_model_call_or_result",
+        "eeg_models.partner_rate_primary.amendment.result_informed": False,
+        "eeg_models.partner_rate_primary.amendment.purpose": "resolve_partner_rate_duration_covariate_and_execution_specification",
+        "eeg_models.partner_rate_primary.amendment.previous_ambiguity": "shared_primary_eeg_wording_named_upcoming_self_ipu_duration_without_a_partner_rate_specific_formula",
+        "eeg_models.partner_rate_primary.amendment.resolution": "use_total_duration_of_the_exact_selected_adjacent_partner_ipu",
+        "eeg_models.partner_rate_primary.full_formula": "EEG ~ partner_rate + latency + partner_duration_s + time_within_run + run + (1 | subject_id)",
+        "eeg_models.partner_rate_primary.reduced_formula": "EEG ~ latency + partner_duration_s + time_within_run + run + (1 | subject_id)",
+        "eeg_models.partner_rate_primary.tested_predictor": "partner_rate",
+        "eeg_models.partner_rate_primary.statistic": "partial_t_for_standardized_partner_rate",
+        "eeg_models.partner_rate_primary.source_columns.selected_partner_ipu_id": "selected_other_ipu_id",
+        "eeg_models.partner_rate_primary.source_columns.partner_rate": "other_rate",
+        "eeg_models.partner_rate_primary.source_columns.partner_syllable_count": "other_syllable_count",
+        "eeg_models.partner_rate_primary.source_columns.partner_duration_s": "other_duration_s",
+        "eeg_models.partner_rate_primary.source_columns.partner_offset_s": "other_offset_s",
+        "eeg_models.partner_rate_primary.source_columns.latency": "latency_s",
+        "eeg_models.partner_rate_primary.identities.partner_rate": "partner_syllable_count_divided_by_partner_duration_s",
+        "eeg_models.partner_rate_primary.identities.latency": "self_onset_s_minus_partner_offset_s",
+        "eeg_models.partner_rate_primary.identities.require_same_selected_partner_ipu": True,
+        "eeg_models.partner_rate_primary.retain_latency_classes": [
+            "negative_latency",
+            "zero_latency",
+            "positive_latency",
+        ],
+        "eeg_models.partner_rate_primary.numerical_fitting_source": "eeg_models.self_rate_primary.numerical_fitting",
+        "eeg_models.partner_rate_primary.map_and_inference_source": "eeg_models.self_rate_primary_and_inference_tfce",
+        "eeg_models.partner_rate_primary.beta_units": "volts_per_one_pooled_sd_increase_in_partner_rate",
+        "eeg_models.partner_rate_primary.intermediate_gate.n_permutations": 1000,
+        "eeg_models.partner_rate_primary.intermediate_gate.seed": 2026090322,
+        "eeg_models.partner_rate_primary.intermediate_gate.minimum_possible_p": "1 / 1001",
+        "eeg_models.partner_rate_primary.intermediate_gate.provisional_pass": "minimum_corrected_p <= 0.05",
+        "eeg_models.partner_rate_primary.intermediate_gate.inconclusive_boundary": "0.05 < minimum_corrected_p <= 0.10",
+        "eeg_models.partner_rate_primary.intermediate_gate.provisional_failure": "minimum_corrected_p > 0.10",
+        "eeg_models.partner_rate_primary.intermediate_gate.escalation_recommendation_only": True,
+        "eeg_models.partner_rate_primary.intermediate_gate.prohibit_5000_permutation_execution": True,
+        "eeg_models.partner_rate_primary.intermediate_gate.manuscript_status": "intermediate_result_not_final",
+        "eeg_models.partner_rate_primary.intermediate_gate.escalation_recommendation.provisional_pass": "recommend_later_definitive_escalation_for_final_precision",
+        "eeg_models.partner_rate_primary.intermediate_gate.escalation_recommendation.inconclusive_boundary": "recommend_later_definitive_escalation_to_resolve_boundary",
+        "eeg_models.partner_rate_primary.intermediate_gate.escalation_recommendation.provisional_failure": "do_not_recommend_escalation_because_1000_permutations_are_adequate_above_0.10",
+        "eeg_models.partner_rate_primary.historical_comparison.role": "descriptive_only",
+        "eeg_models.partner_rate_primary.historical_comparison.interval_s": [
+            -0.8,
+            -0.4,
+        ],
+        "eeg_models.partner_rate_primary.historical_comparison.sensor_region": "posterior",
+        "eeg_models.partner_rate_primary.historical_comparison.prohibit_selection_or_retuning": True,
+    }
+    for path, value in expected.items():
+        _require_equal(revision, path, value)
+
+    stage = revision["inference"]["permutation_stages"]["intermediate"]
+    primary = revision["eeg_models"]["partner_rate_primary"]
+    if primary["intermediate_gate"]["n_permutations"] != stage["n_permutations"]:
+        raise RevisionConfigError(
+            "Partner-rate intermediate permutation count differs from the frozen stage."
+        )
+    if primary["intermediate_gate"]["seed"] != stage["seeds"]["other_rate"]:
+        raise RevisionConfigError(
+            "Partner-rate intermediate seed differs from the frozen other-rate seed."
+        )
 
 
 def _validate_local_specificity(revision: Mapping[str, Any]) -> None:

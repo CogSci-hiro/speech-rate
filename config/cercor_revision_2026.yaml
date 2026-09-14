@@ -535,6 +535,53 @@ cercor_revision_2026:
       omit: "duration_s"
       reason: "mechanically_related_to_self_rate"
 
+    partner_rate_primary:
+      amendment:
+        date: "2026-09-14"
+        timing: "before_any_step8_partner_rate_eeg_model_call_or_result"
+        result_informed: false
+        purpose: "resolve_partner_rate_duration_covariate_and_execution_specification"
+        previous_ambiguity: "shared_primary_eeg_wording_named_upcoming_self_ipu_duration_without_a_partner_rate_specific_formula"
+        resolution: "use_total_duration_of_the_exact_selected_adjacent_partner_ipu"
+      full_formula: "EEG ~ partner_rate + latency + partner_duration_s + time_within_run + run + (1 | subject_id)"
+      reduced_formula: "EEG ~ latency + partner_duration_s + time_within_run + run + (1 | subject_id)"
+      tested_predictor: "partner_rate"
+      statistic: "partial_t_for_standardized_partner_rate"
+      source_columns:
+        selected_partner_ipu_id: "selected_other_ipu_id"
+        partner_rate: "other_rate"
+        partner_syllable_count: "other_syllable_count"
+        partner_duration_s: "other_duration_s"
+        partner_offset_s: "other_offset_s"
+        latency: "latency_s"
+      identities:
+        partner_rate: "partner_syllable_count_divided_by_partner_duration_s"
+        latency: "self_onset_s_minus_partner_offset_s"
+        require_same_selected_partner_ipu: true
+      retain_latency_classes: ["negative_latency", "zero_latency", "positive_latency"]
+      numerical_fitting_source: "eeg_models.self_rate_primary.numerical_fitting"
+      map_and_inference_source: "eeg_models.self_rate_primary_and_inference_tfce"
+      beta_units: "volts_per_one_pooled_sd_increase_in_partner_rate"
+      intermediate_gate:
+        n_permutations: 1000
+        seed: 2026090322
+        minimum_possible_p: "1 / 1001"
+        provisional_pass: "minimum_corrected_p <= 0.05"
+        inconclusive_boundary: "0.05 < minimum_corrected_p <= 0.10"
+        provisional_failure: "minimum_corrected_p > 0.10"
+        escalation_recommendation_only: true
+        prohibit_5000_permutation_execution: true
+        manuscript_status: "intermediate_result_not_final"
+        escalation_recommendation:
+          provisional_pass: "recommend_later_definitive_escalation_for_final_precision"
+          inconclusive_boundary: "recommend_later_definitive_escalation_to_resolve_boundary"
+          provisional_failure: "do_not_recommend_escalation_because_1000_permutations_are_adequate_above_0.10"
+      historical_comparison:
+        role: "descriptive_only"
+        interval_s: [-0.8, -0.4]
+        sensor_region: "posterior"
+        prohibit_selection_or_retuning: true
+
   partner_overlap_controls:
     positive_latency:
       model: "other_rate"
