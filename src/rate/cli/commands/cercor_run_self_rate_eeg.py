@@ -108,6 +108,7 @@ STEP7_DEFINITIVE_CONFIG_SHA256 = (
 STEP7_LEVELS = frozenset((RunLevel.INTERMEDIATE, RunLevel.DEFINITIVE))
 MAX_PERMUTATION_WORKERS = 5
 AUTHORIZED_PARALLEL_RESUME_SOURCE_COMMIT = "cf74a06a7230fb2f83853fb2a1c5cc6c07a942fc"
+AUTHORIZED_STEP8_RESUME_SOURCE_COMMIT = "4a2a17920552b05744fafacae23ff198e3016470"
 _PARALLEL_WORKER_STATE: dict[str, Any] | None = None
 
 
@@ -200,9 +201,13 @@ def _validate_execution_amendment(
             raise RevisionConfigError(
                 "Step 8 permits only the 1,000-permutation intermediate level."
             )
-        if getattr(args, "resume_from_implementation_commit", None) is not None:
+        source_commit = getattr(args, "resume_from_implementation_commit", None)
+        if source_commit is not None and (
+            not args.resume or source_commit != AUTHORIZED_STEP8_RESUME_SOURCE_COMMIT
+        ):
             raise RevisionConfigError(
-                "Step 8 does not authorize an implementation-commit resume handoff."
+                "Step 8 implementation handoff requires --resume and the exact "
+                "authorized pre-fix commit."
             )
         return
     if workers > 1 and level is not RunLevel.DEFINITIVE:
@@ -590,10 +595,15 @@ def _load_or_create_manifest(
         original_commit = str(payload["git"]["commit_hash"])
         current_commit = str(plan.git_state.commit_hash)
         if original_commit != current_commit:
+            supplied_source = getattr(args, "resume_from_implementation_commit", None)
+            authorized_source = (
+                AUTHORIZED_STEP8_RESUME_SOURCE_COMMIT
+                if partner_rate
+                else AUTHORIZED_PARALLEL_RESUME_SOURCE_COMMIT
+            )
             if (
-                getattr(args, "resume_from_implementation_commit", None)
-                != original_commit
-                or original_commit != AUTHORIZED_PARALLEL_RESUME_SOURCE_COMMIT
+                supplied_source != original_commit
+                or original_commit != authorized_source
             ):
                 raise RevisionConfigError(
                     "Resume across an implementation change requires the exact "
@@ -602,7 +612,11 @@ def _load_or_create_manifest(
             handoff = {
                 "authorized_source_commit": original_commit,
                 "resumed_implementation_commit": current_commit,
-                "reason": "2026-09-11 controlled parallel-execution amendment",
+                "reason": (
+                    "2026-09-14 short atomic temporary-name implementation fix"
+                    if partner_rate
+                    else "2026-09-11 controlled parallel-execution amendment"
+                ),
                 "scientific_configuration_changed": False,
                 "permutation_workers": int(args.permutation_workers),
             }

@@ -33,7 +33,7 @@ from rate.revision.metadata import (
     ordered_id_hash,
 )
 from rate.revision.mixed_model import summarize_feature_diagnostics
-from rate.revision.paths import atomic_write_bytes
+from rate.revision.paths import atomic_temporary_path, atomic_write_bytes
 from rate.revision.permutation import PermutationSchedule
 
 EXPECTED_OBSERVATIONS = 4747
@@ -958,7 +958,7 @@ def stationarity_diagnostics(
 
 def atomic_save_npz(path: Path, **arrays: np.ndarray) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.parent / f".{path.name}.tmp-{os.getpid()}"
+    temporary = atomic_temporary_path(path, marker="tmp")
     if temporary.exists():
         raise RevisionConfigError(f"Checkpoint temporary path exists: {temporary}")
     try:

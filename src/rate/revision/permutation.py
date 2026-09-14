@@ -22,6 +22,7 @@ from rate.revision.mixed_model import (
     controlled_lmeeeg_backend,
     summarize_feature_diagnostics,
 )
+from rate.revision.paths import atomic_temporary_path
 from rate.revision.provenance import sha256_file
 
 SCHEDULE_SCHEMA_PATH = (
@@ -601,9 +602,7 @@ def fit_reduced_model_state(
             "Reduced lmeeeg fit did not retain conditional random-effect contributions."
         )
     scale_factor = float(
-        result.backend_metadata["response_numerical_fitting"][
-            "response_scale_factor"
-        ]
+        result.backend_metadata["response_numerical_fitting"]["response_scale_factor"]
     )
     fitted = (fixed_fitted + np.asarray(random_fitted, dtype=float)) / scale_factor
     residuals = np.asarray(response, dtype=float) - fitted
@@ -999,12 +998,8 @@ def save_schedule_bundle(
     metadata_path.parent.mkdir(parents=True, exist_ok=True)
     if schedule_path.exists() or metadata_path.exists():
         raise RevisionConfigError("Refusing to overwrite a permutation schedule.")
-    schedule_temp = (
-        schedule_path.parent / f".{schedule_path.name}.building-{os.getpid()}"
-    )
-    metadata_temp = (
-        metadata_path.parent / f".{metadata_path.name}.building-{os.getpid()}"
-    )
+    schedule_temp = atomic_temporary_path(schedule_path, marker="building")
+    metadata_temp = atomic_temporary_path(metadata_path, marker="building")
     if schedule_temp.exists() or metadata_temp.exists():
         raise RevisionConfigError(
             "A permutation schedule temporary path already exists."

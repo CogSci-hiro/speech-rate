@@ -25,6 +25,7 @@ from rate.revision import (
     load_cercor_revision_config,
     plan_revision_run,
 )
+from rate.revision.paths import atomic_temporary_path, atomic_write_bytes
 
 FROZEN_CONFIG = Path("config/cercor_revision_2026.yaml")
 
@@ -163,8 +164,7 @@ def test_loads_frozen_revision_configuration() -> None:
         "action": "follow_only_frozen_random_effect_simplification_sequence",
     }
     assert (
-        behavioural["local_specificity"]["standalone_adjacent_or_lag2_models"]
-        is False
+        behavioural["local_specificity"]["standalone_adjacent_or_lag2_models"] is False
     )
     tfce = config.revision["inference"]["tfce"]
     assert tfce["start"] == 0.0
@@ -291,9 +291,7 @@ def test_behavioural_inference_controls_cannot_drift(tmp_path: Path) -> None:
 
 def test_standalone_lag2_model_cannot_be_enabled(tmp_path: Path) -> None:
     def mutate(payload: dict) -> None:
-        local = payload["cercor_revision_2026"]["behavioural"][
-            "local_specificity"
-        ]
+        local = payload["cercor_revision_2026"]["behavioural"]["local_specificity"]
         local["standalone_adjacent_or_lag2_models"] = True
 
     with pytest.raises(RevisionConfigError, match="standalone_adjacent_or_lag2_models"):
@@ -319,9 +317,9 @@ def test_missing_required_field_is_rejected(tmp_path: Path) -> None:
 
 def test_invalid_field_type_is_rejected(tmp_path: Path) -> None:
     def mutate(payload: dict) -> None:
-        payload["cercor_revision_2026"]["population"]["common_case"]["observations"] = (
-            "4747"
-        )
+        payload["cercor_revision_2026"]["population"]["common_case"][
+            "observations"
+        ] = "4747"
 
     with pytest.raises(RevisionConfigError):
         load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
@@ -361,9 +359,9 @@ def test_post_onset_baseline_is_rejected(tmp_path: Path) -> None:
 def test_post_onset_detrending_is_rejected(tmp_path: Path) -> None:
     def mutate(payload: dict) -> None:
         variants = payload["cercor_revision_2026"]["epoch_variants"]["variants"]
-        variants["sensitivity_preonset_detrend"]["detrend"]["fit_time_expression"] = (
-            "t <= 0.5"
-        )
+        variants["sensitivity_preonset_detrend"]["detrend"][
+            "fit_time_expression"
+        ] = "t <= 0.5"
 
     with pytest.raises(RevisionConfigError, match="only t < 0"):
         load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
@@ -436,9 +434,9 @@ def test_middle_half_shift_rule_is_no_longer_accepted(tmp_path: Path) -> None:
 
 def test_silent_common_sample_change_is_rejected(tmp_path: Path) -> None:
     def mutate(payload: dict) -> None:
-        payload["cercor_revision_2026"]["population"]["common_case"]["observations"] = (
-            4746
-        )
+        payload["cercor_revision_2026"]["population"]["common_case"][
+            "observations"
+        ] = 4746
 
     with pytest.raises(RevisionConfigError, match="4747"):
         load_cercor_revision_config(_write_mutated_config(tmp_path, mutate))
@@ -573,6 +571,17 @@ def test_manifest_completes_atomically(tmp_path: Path) -> None:
     assert completed["outputs"][0]["identity_method"] == "streaming_sha256"
     assert completed["outputs"][0]["sha256"] is not None
     assert not list(plan.manifest_path.parent.glob(f".{plan.manifest_path.name}.tmp-*"))
+
+
+def test_atomic_temporary_name_is_short_for_long_protected_output(
+    tmp_path: Path,
+) -> None:
+    destination = tmp_path / ("x" * 240 + ".json")
+    temporary = atomic_temporary_path(destination, marker="building")
+    assert len(temporary.name.encode("utf-8")) < 255
+    atomic_write_bytes(destination, b"protected")
+    assert destination.read_bytes() == b"protected"
+    assert not temporary.exists()
 
 
 def test_manifest_records_validated_metadata_atomically(tmp_path: Path) -> None:

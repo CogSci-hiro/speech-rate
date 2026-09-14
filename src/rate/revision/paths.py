@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from dataclasses import dataclass
@@ -23,6 +24,14 @@ GENERIC_OUTPUT_NAMES = {
 
 class UnsafeRevisionPathError(RevisionConfigError):
     """Raised when a proposed output could escape or overwrite protected paths."""
+
+
+def atomic_temporary_path(path: Path, *, marker: str) -> Path:
+    """Return a short deterministic sibling name safe below NAME_MAX."""
+    if not re.fullmatch(r"[a-z0-9_-]+", marker):
+        raise UnsafeRevisionPathError(f"Unsafe atomic temporary marker: {marker!r}.")
+    identity = hashlib.sha256(path.name.encode("utf-8")).hexdigest()[:20]
+    return path.parent / f".{identity}.{marker}-{os.getpid()}"
 
 
 def _is_relative_to(path: Path, parent: Path) -> bool:
@@ -169,7 +178,7 @@ class RevisionOutputGuard:
 def atomic_write_bytes(path: Path, content: bytes) -> None:
     """Atomically replace a manifest file using a sibling temporary file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.parent / f".{path.name}.tmp-{os.getpid()}"
+    temporary = atomic_temporary_path(path, marker="tmp")
     if temporary.exists():
         raise UnsafeRevisionPathError(
             f"Atomic-write temporary path already exists: {temporary}"

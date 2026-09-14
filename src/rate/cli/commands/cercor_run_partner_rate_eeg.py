@@ -23,6 +23,7 @@ def add_subparser(subparsers) -> ArgumentParser:
     parser.add_argument("--level", choices=["intermediate"], default="intermediate")
     parser.add_argument("--batch-size", type=int, default=5)
     parser.add_argument("--permutation-workers", type=int, default=1)
+    parser.add_argument("--resume-from-implementation-commit")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument(

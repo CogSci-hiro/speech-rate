@@ -146,6 +146,24 @@ def test_step8_cli_cannot_request_definitive_or_5000() -> None:
         parser.parse_args(["cercor-run-partner-rate-eeg", "--permutations", "5000"])
 
 
+def test_step8_cross_commit_resume_is_narrowly_authorized() -> None:
+    base = Namespace(
+        permutation_workers=5,
+        resume=True,
+        resume_from_implementation_commit=(
+            shared_runner.AUTHORIZED_STEP8_RESUME_SOURCE_COMMIT
+        ),
+    )
+    shared_runner._validate_execution_amendment(
+        base, RunLevel.INTERMEDIATE, partner_rate=True
+    )
+    base.resume_from_implementation_commit = "0" * 40
+    with pytest.raises(RevisionConfigError, match="exact authorized"):
+        shared_runner._validate_execution_amendment(
+            base, RunLevel.INTERMEDIATE, partner_rate=True
+        )
+
+
 def test_step8_identity_and_outputs_are_separate_from_step7(config) -> None:
     spec = RevisionRunSpec(
         analysis_name="partner_rate_eeg_gatekeeper",
@@ -189,7 +207,8 @@ def test_step8_dry_run_never_loads_study_eeg(monkeypatch) -> None:
         level="intermediate",
         batch_size=5,
         permutation_workers=5,
-        resume=False,
+        resume=True,
+        resume_from_implementation_commit=None,
         dry_run=True,
         execute_study=False,
     )
