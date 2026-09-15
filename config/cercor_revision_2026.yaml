@@ -116,7 +116,14 @@ cercor_revision_2026:
         epoch_filename: "epochs-self_onset_legacy_whole_epoch_correction.fif"
 
   inference:
-    implementation_status: "blocked_pending_verified_backend_extension"
+    implementation_status:
+      permutation_backend: "verified_ready"
+      self_rate_primary: "verified_executed_definitive"
+      partner_rate_primary: "verified_executed_intermediate"
+      self_rate_preprocessing_sensitivities: "authorized_pending_implementation"
+      joint_models: "unqualified_not_implemented"
+      direct_contrast: "unqualified_not_implemented"
+      f_statistics: "unqualified_not_implemented"
     method: "reduced_model_freedman_lane_equivalent"
     permutation_unit: "complete_event_level_sensor_time_residual_vector"
     self_rate_gatekeeper_amendment:
@@ -127,6 +134,43 @@ cercor_revision_2026:
       sensor_adjacency_basis: "acquisition_system_template_independent_of_results"
       tfce_power_basis: "canonical_tfce_definition"
       tfce_step_basis: "prospective_choice_matching_validated_backend"
+    self_rate_preprocessing_sensitivity_amendment:
+      date: "2026-09-15"
+      timing: "before_either_self_rate_preprocessing_sensitivity_inferential_run"
+      result_informed: false
+      document: "docs/cercor_revision_self_rate_sensitivity_amendment_2026-09-15.md"
+      variants:
+        - "sensitivity_early_baseline"
+        - "sensitivity_preonset_detrend"
+      initial_execution_target: 500
+      extension_targets: [1000, 5000]
+      initial_stage_label: "preliminary_priority_guiding_not_manuscript_final"
+      inherit_intermediate_gate_thresholds: false
+      run_both_regardless_of_first_result: true
+      automatic_extension_from_observed_result: false
+      eventual_manuscript_stopping_policy: "not_decided_by_this_amendment"
+      scientific_run_identity_independent_of_execution_target: true
+      preserve_target_specific_summaries: true
+      schedule:
+        seed: 2026090321
+        capacity: 5000
+        prefix_targets: [500, 1000, 5000]
+        same_across_preprocessing_variants: true
+        first_1000_compatible_with_existing_intermediate_schedule: true
+        historical_definitive_seed: 2026090331
+        replaces_historical_definitive_schedule: false
+      corrected_p_value:
+        use_actual_completed_count: true
+        denominator_at_initial_target: 501
+      unchanged_scientific_specification:
+        - "models"
+        - "transformations"
+        - "cohort"
+        - "inferential_window"
+        - "tfce"
+        - "adjacency"
+        - "numerical_controls"
+        - "diagnostic_criteria"
     permutation_scheme:
       kind: "circular_shift_reduced_model_residuals"
       group_by: ["subject_id", "run"]

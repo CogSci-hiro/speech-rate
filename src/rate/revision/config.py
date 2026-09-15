@@ -19,10 +19,10 @@ DEFAULT_REVISION_CONFIG_PATH = Path("config/cercor_revision_2026.yaml")
 # are intentionally excluded: semantic constraints below provide useful errors,
 # while this fingerprint catches missing, unknown, and mistyped fields everywhere.
 FROZEN_STRUCTURE_SHA256 = (
-    "9e7c1e0f22ae10ea9618177aea70c25666de27b7610ef4b43be64a9619394f4b"
+    "fada350741e47f783de14f73dc6a4e7a8c77f38d5cf461f13604bb5441ed4a95"
 )
 FROZEN_SCIENTIFIC_SETTINGS_SHA256 = (
-    "2f4e7c97ec73e7650e6593dcc1f27b382418fd665b563ce867d17071b6596f55"
+    "659fb10ab95ec7edf46d87e110bbcb74fd0c2dc3d82171a7f7e983dfe5f62d2b"
 )
 
 FROZEN_VARIANTS = {
@@ -440,6 +440,73 @@ def _validate_permutations(revision: Mapping[str, Any]) -> None:
     if len(all_seeds) != len(set(all_seeds)):
         raise RevisionConfigError(
             "All permutation seeds must be unique across stages and contrasts."
+        )
+
+    status = inference["implementation_status"]
+    expected_status_keys = {
+        "permutation_backend",
+        "self_rate_primary",
+        "partner_rate_primary",
+        "self_rate_preprocessing_sensitivities",
+        "joint_models",
+        "direct_contrast",
+        "f_statistics",
+    }
+    if not isinstance(status, Mapping) or set(status) != expected_status_keys:
+        raise RevisionConfigError(
+            "Inference implementation status must contain the exact per-analysis states."
+        )
+    if status["permutation_backend"] != "verified_ready":
+        raise RevisionConfigError("The constrained permutation backend is not verified.")
+    for key in ("joint_models", "direct_contrast", "f_statistics"):
+        if not str(status[key]).startswith("unqualified_"):
+            raise RevisionConfigError(f"{key} must remain explicitly unqualified.")
+
+    sensitivity = inference["self_rate_preprocessing_sensitivity_amendment"]
+    expected_sensitivity = {
+        "date": "2026-09-15",
+        "timing": "before_either_self_rate_preprocessing_sensitivity_inferential_run",
+        "result_informed": False,
+        "variants": [
+            "sensitivity_early_baseline",
+            "sensitivity_preonset_detrend",
+        ],
+        "initial_execution_target": 500,
+        "extension_targets": [1000, 5000],
+        "initial_stage_label": "preliminary_priority_guiding_not_manuscript_final",
+        "inherit_intermediate_gate_thresholds": False,
+        "run_both_regardless_of_first_result": True,
+        "automatic_extension_from_observed_result": False,
+        "eventual_manuscript_stopping_policy": "not_decided_by_this_amendment",
+        "scientific_run_identity_independent_of_execution_target": True,
+        "preserve_target_specific_summaries": True,
+    }
+    for key, expected in expected_sensitivity.items():
+        if sensitivity.get(key) != expected:
+            raise RevisionConfigError(
+                f"Self-rate sensitivity amendment {key} must be {expected!r}."
+            )
+    sensitivity_schedule = sensitivity["schedule"]
+    expected_schedule = {
+        "seed": 2026090321,
+        "capacity": 5000,
+        "prefix_targets": [500, 1000, 5000],
+        "same_across_preprocessing_variants": True,
+        "first_1000_compatible_with_existing_intermediate_schedule": True,
+        "historical_definitive_seed": 2026090331,
+        "replaces_historical_definitive_schedule": False,
+    }
+    if sensitivity_schedule != expected_schedule:
+        raise RevisionConfigError(
+            "Self-rate sensitivity schedule settings changed from the amendment."
+        )
+    corrected = sensitivity["corrected_p_value"]
+    if corrected != {
+        "use_actual_completed_count": True,
+        "denominator_at_initial_target": 501,
+    }:
+        raise RevisionConfigError(
+            "Self-rate sensitivity corrected-p execution settings changed."
         )
 
 
