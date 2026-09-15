@@ -120,7 +120,12 @@ def plan_revision_run(
             warnings.append(message)
 
     if require_permutation_backend:
-        backend_status = str(config.revision["inference"]["implementation_status"])
+        configured_status = config.revision["inference"]["implementation_status"]
+        backend_status = (
+            str(configured_status["permutation_backend"])
+            if isinstance(configured_status, dict)
+            else str(configured_status)
+        )
         if backend_status != "verified_ready":
             message = f"Constrained permutation backend status is {backend_status!r}."
             if spec.permutation_level is RunLevel.DEFINITIVE:

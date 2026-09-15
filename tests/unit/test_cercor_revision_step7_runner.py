@@ -88,6 +88,104 @@ def test_step7_unsupported_level_fails_closed() -> None:
         step7_runner._reporting_status(RunLevel.DEVELOPMENT)
 
 
+def test_sensitivity_routing_target_and_preliminary_label() -> None:
+    args = Namespace(
+        preprocessing_variant="sensitivity_early_baseline",
+        execution_target=500,
+        level="intermediate",
+    )
+    assert step7_runner._sensitivity_execution_settings(args, partner_rate=False) == (
+        "sensitivity_early_baseline",
+        500,
+    )
+    assert (
+        step7_runner._reporting_status(RunLevel.INTERMEDIATE, sensitivity_target=500)
+        == "preliminary_priority_guiding_not_manuscript_final"
+    )
+    assert step7_runner._sensitivity_output_names(500)[-1] == (
+        "self_rate_gatekeeper_summary_500.json"
+    )
+
+
+def test_sensitivity_target_is_required_and_primary_rejects_target() -> None:
+    with pytest.raises(RevisionConfigError, match="requires --execution-target"):
+        step7_runner._sensitivity_execution_settings(
+            Namespace(
+                preprocessing_variant="sensitivity_preonset_detrend",
+                execution_target=None,
+                level="intermediate",
+            ),
+            partner_rate=False,
+        )
+    with pytest.raises(RevisionConfigError, match="reserved"):
+        step7_runner._sensitivity_execution_settings(
+            Namespace(
+                preprocessing_variant="primary_no_epoch_correction",
+                execution_target=500,
+                level="intermediate",
+            ),
+            partner_rate=False,
+        )
+
+
+def test_sensitivity_scientific_identity_is_target_independent() -> None:
+    config = load_cercor_revision_config(FROZEN_CONFIG)
+    spec = RevisionRunSpec(
+        analysis_name="self_rate_eeg_preprocessing_sensitivity",
+        preprocessing_variant="sensitivity_early_baseline",
+        sample_id="common_case_4747_negative_time_64x128",
+        model_or_contrast_id="self_rate_partial_t_two_sided_tfce",
+        permutation_level=RunLevel.INTERMEDIATE,
+    )
+    identity = build_run_identity(config, spec)
+    assert identity.endswith("__cfg-026bab8f4550__run-3f67ce57d9e6")
+    assert "500" not in identity
+    assert "sensitivity-early-baseline" in identity
+
+
+def test_sensitivity_master_schedule_has_stable_500_and_1000_prefixes() -> None:
+    metadata = pd.DataFrame(
+        [
+            {
+                "event_id": f"s{subject}-e{trial}",
+                "subject_id": f"s{subject}",
+                "run": 1,
+                "self_ipu_onset": trial,
+            }
+            for subject in range(7)
+            for trial in range(4)
+        ]
+    )
+    blocks = build_permutation_blocks(metadata)
+    master = generate_permutation_schedule(
+        blocks, n_permutations=5000, seed=step7_runner.SENSITIVITY_SCHEDULE_SEED
+    )
+    prefix_500 = generate_permutation_schedule(
+        blocks, n_permutations=500, seed=step7_runner.SENSITIVITY_SCHEDULE_SEED
+    )
+    prefix_1000 = generate_permutation_schedule(
+        blocks, n_permutations=1000, seed=step7_runner.SENSITIVITY_SCHEDULE_SEED
+    )
+    np.testing.assert_array_equal(master.row_maps[:500], prefix_500.row_maps)
+    np.testing.assert_array_equal(master.offsets[:500], prefix_500.offsets)
+    np.testing.assert_array_equal(master.row_maps[:1000], prefix_1000.row_maps)
+    np.testing.assert_array_equal(master.offsets[:1000], prefix_1000.offsets)
+
+
+def test_exact_self_rate_model_and_scaling_remain_frozen() -> None:
+    config = load_cercor_revision_config(FROZEN_CONFIG).revision
+    primary = config["eeg_models"]["self_rate_primary"]
+    assert primary["full_formula"] == (
+        "EEG ~ self_rate + latency + duration_s + time_within_run + run + "
+        "(1 | subject_id)"
+    )
+    assert primary["reduced_formula"] == (
+        "EEG ~ latency + duration_s + time_within_run + run + (1 | subject_id)"
+    )
+    assert config["eeg_models"]["scaling"]["run_standardized"] is False
+    assert primary["numerical_fitting"]["response_scaling"]["scale_factor"] == 1e6
+
+
 @pytest.mark.parametrize("workers", [0, 6])
 def test_step7_parallel_worker_limit_fails_closed(workers: int) -> None:
     args = Namespace(
@@ -137,9 +235,11 @@ def test_step7_parallel_and_serial_batches_are_identical(tmp_path: Path) -> None
                     }
                 )
     metadata = pd.DataFrame(rows)
-    subject_effect = metadata["subject_id"].map(
-        {f"s{index}": float(rng.normal()) for index in range(8)}
-    ).to_numpy()
+    subject_effect = (
+        metadata["subject_id"]
+        .map({f"s{index}": float(rng.normal()) for index in range(8)})
+        .to_numpy()
+    )
     signal = (
         metadata["self_rate"].to_numpy()
         + 0.3 * metadata["latency"].to_numpy()
@@ -246,12 +346,12 @@ def test_step7_definitive_identity_and_namespace_cannot_fall_back() -> None:
     assert definitive_identity == (
         "self-rate-eeg-gatekeeper__primary-no-epoch-correction__"
         "common-case-4747-negative-time-64x128__self-rate-partial-t-two-sided-tfce__"
-        "definitive__cfg-d161114bdbf2__run-1035ca4ee5e0"
+        "definitive__cfg-026bab8f4550__run-34cc33786094"
     )
     assert intermediate_identity == (
         "self-rate-eeg-gatekeeper__primary-no-epoch-correction__"
         "common-case-4747-negative-time-64x128__self-rate-partial-t-two-sided-tfce__"
-        "intermediate__cfg-d161114bdbf2__run-bb909bde7e6a"
+        "intermediate__cfg-026bab8f4550__run-8c6b3c7010e4"
     )
     assert "__definitive__" in definitive_identity
     assert definitive_identity != intermediate_identity

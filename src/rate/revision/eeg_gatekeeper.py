@@ -469,13 +469,33 @@ def validate_primary_epoch_inputs(
     transformation_validation: Mapping[str, Any],
 ) -> Mapping[str, Any]:
     """Prove Step 3/4 row, geometry, channel, and data identities before loading EEG."""
+    return validate_epoch_inputs(
+        canonical=canonical,
+        epoch_index=epoch_index,
+        transformation_validation=transformation_validation,
+        variant="primary_no_epoch_correction",
+        expected_epoch_index_sha256=EXPECTED_EPOCH_INDEX_SHA256,
+        expected_epoch_data_sha256=EXPECTED_PRIMARY_EPOCH_DATA_SHA256,
+    )
+
+
+def validate_epoch_inputs(
+    *,
+    canonical: pd.DataFrame,
+    epoch_index: pd.DataFrame,
+    transformation_validation: Mapping[str, Any],
+    variant: str,
+    expected_epoch_index_sha256: str,
+    expected_epoch_data_sha256: str,
+) -> Mapping[str, Any]:
+    """Prove row, geometry, channel, variant, and transformed-data identities."""
     event_ids = canonical["event_id"].astype(str).tolist()
     indexed_ids = epoch_index["event_id"].astype(str).tolist()
     if indexed_ids != event_ids:
         raise RevisionConfigError(
             "Epoch index rows do not match canonical metadata order."
         )
-    if epoch_index_hash(epoch_index) != EXPECTED_EPOCH_INDEX_SHA256:
+    if epoch_index_hash(epoch_index) != expected_epoch_index_sha256:
         raise RevisionConfigError("Ordered epoch-index hash changed.")
     if not np.array_equal(
         epoch_index["global_epoch_index"].to_numpy(dtype=int),
@@ -484,44 +504,87 @@ def validate_primary_epoch_inputs(
         raise RevisionConfigError(
             "Global epoch indices are not contiguous frozen row order."
         )
-    if set(epoch_index["variant"].astype(str)) != {"primary_no_epoch_correction"}:
-        raise RevisionConfigError(
-            "Epoch index is not the primary no-correction variant."
-        )
+    if set(epoch_index["variant"].astype(str)) != {variant}:
+        raise RevisionConfigError(f"Epoch index is not variant {variant!r}.")
     validation = transformation_validation
-    if (
-        validation.get("status") != "ok"
-        or validation.get("variant") != "primary_no_epoch_correction"
-    ):
+    if validation.get("status") != "ok" or validation.get("variant") != variant:
         raise RevisionConfigError(
-            "Primary epoch transformation validation is not successful."
+            f"Epoch validation is not successful for {variant!r}."
         )
     if validation["counts"]["epochs"] != EXPECTED_OBSERVATIONS:
-        raise RevisionConfigError("Primary epoch validation count changed.")
+        raise RevisionConfigError("Epoch validation count changed.")
+    if validation["counts"]["participants"] != 30:
+        raise RevisionConfigError("Epoch participant count changed.")
+    if validation["counts"]["dyads"] != 15:
+        raise RevisionConfigError("Epoch dyad count changed.")
     if validation["channels"]["count"] != EXPECTED_CHANNELS:
-        raise RevisionConfigError("Primary epoch channel count changed.")
+        raise RevisionConfigError("Epoch channel count changed.")
     if validation["channels"]["order_sha256"] != EXPECTED_CHANNEL_ORDER_SHA256:
-        raise RevisionConfigError("Primary epoch channel-order hash changed.")
+        raise RevisionConfigError("Epoch channel-order hash changed.")
     geometry = validation["geometry"]
-    if geometry["confirmatory_negative_sample_count"] != EXPECTED_NEGATIVE_SAMPLES:
-        raise RevisionConfigError("Primary epoch negative-time sample count changed.")
-    if geometry["t_zero_in_confirmatory_mask"]:
-        raise RevisionConfigError("Primary epoch confirmatory mask includes time zero.")
     if (
-        validation["hashes"]["ordered_reloaded_data_sha256"]
-        != EXPECTED_PRIMARY_EPOCH_DATA_SHA256
+        float(geometry["sfreq_hz"]) != 64.0
+        or float(geometry["tmin_s"]) != -2.0
+        or float(geometry["tmax_s"]) != 0.5
+        or int(geometry["n_samples"]) != 161
     ):
-        raise RevisionConfigError("Primary epoch recorded data hash changed.")
+        raise RevisionConfigError("Epoch time geometry changed.")
+    if geometry["confirmatory_negative_sample_count"] != EXPECTED_NEGATIVE_SAMPLES:
+        raise RevisionConfigError("Epoch negative-time sample count changed.")
+    if geometry["t_zero_in_confirmatory_mask"]:
+        raise RevisionConfigError("Epoch confirmatory mask includes time zero.")
+    hashes = validation["hashes"]
+    if hashes["canonical_metadata_input"] != EXPECTED_CANONICAL_TABLE_SHA256:
+        raise RevisionConfigError("Epoch canonical-table identity changed.")
+    if hashes["ordered_event_ids_after"] != EXPECTED_ORDERED_EVENT_IDS_SHA256:
+        raise RevisionConfigError("Epoch ordered event identity changed.")
+    if hashes["ordered_epoch_index_after_serialization"] != expected_epoch_index_sha256:
+        raise RevisionConfigError("Epoch validation index identity changed.")
+    if (
+        hashes["ordered_reloaded_data_sha256"] != expected_epoch_data_sha256
+        or hashes["ordered_transformed_data_sha256"] != expected_epoch_data_sha256
+    ):
+        raise RevisionConfigError("Epoch transformed-data identity changed.")
+    future = validation["transformation_validation"]["future_information_diagnostic"]
+    if float(future["synthetic_preonset_max_absolute_difference"][variant]) != 0.0:
+        raise RevisionConfigError("Epoch correction uses future information.")
+    if (
+        variant == "sensitivity_early_baseline"
+        and float(
+            validation["transformation_validation"]["early_baseline_max_absolute_mean"]
+        )
+        > 1e-15
+    ):
+        raise RevisionConfigError("Early-baseline transformation validation changed.")
+    if variant == "sensitivity_preonset_detrend" and (
+        float(
+            validation["transformation_validation"][
+                "detrend_max_absolute_fitted_intercept"
+            ]
+        )
+        > 1e-15
+        or float(
+            validation["transformation_validation"]["detrend_max_absolute_fitted_slope"]
+        )
+        > 1e-15
+    ):
+        raise RevisionConfigError("Pre-onset detrending validation changed.")
     files = tuple(dict.fromkeys(epoch_index["epoch_file"].astype(str)))
     missing = [path for path in files if not Path(path).is_file()]
     if missing:
-        raise RevisionConfigError(f"Primary epoch file is missing: {missing[0]}")
+        raise RevisionConfigError(f"Epoch file is missing: {missing[0]}")
     return {
         "status": "ok",
+        "variant": variant,
         "canonical_table_sha256": EXPECTED_CANONICAL_TABLE_SHA256,
         "ordered_event_ids_sha256": EXPECTED_ORDERED_EVENT_IDS_SHA256,
-        "ordered_epoch_index_sha256": EXPECTED_EPOCH_INDEX_SHA256,
-        "primary_epoch_data_sha256": EXPECTED_PRIMARY_EPOCH_DATA_SHA256,
+        "ordered_epoch_index_sha256": expected_epoch_index_sha256,
+        "epoch_data_sha256": expected_epoch_data_sha256,
+        "primary_epoch_data_sha256": (
+            expected_epoch_data_sha256
+            if variant == "primary_no_epoch_correction"
+            else None
+        ),
         "channel_order_sha256": EXPECTED_CHANNEL_ORDER_SHA256,
         "epoch_files": len(files),
         "rows": len(epoch_index),
@@ -535,6 +598,22 @@ def load_primary_negative_epoch_cube(
     *, epoch_index: pd.DataFrame, expected_channels: Sequence[str]
 ) -> tuple[np.ndarray, np.ndarray, str]:
     """Load frozen Step 4 files participant-wise and verify their aggregate identity."""
+    return load_negative_epoch_cube(
+        epoch_index=epoch_index,
+        expected_channels=expected_channels,
+        expected_epoch_data_sha256=EXPECTED_PRIMARY_EPOCH_DATA_SHA256,
+        variant="primary_no_epoch_correction",
+    )
+
+
+def load_negative_epoch_cube(
+    *,
+    epoch_index: pd.DataFrame,
+    expected_channels: Sequence[str],
+    expected_epoch_data_sha256: str,
+    variant: str,
+) -> tuple[np.ndarray, np.ndarray, str]:
+    """Load one qualified frozen variant and return only strict pre-onset samples."""
     os.environ.setdefault("MNE_DONTWRITE_HOME", "true")
     try:
         import mne
@@ -574,14 +653,16 @@ def load_primary_negative_epoch_cube(
         global_indices = rows["global_epoch_index"].to_numpy(dtype=int)
         response[global_indices] = data[:, :, mask]
         del data, epochs
-    if aggregate.hexdigest() != EXPECTED_PRIMARY_EPOCH_DATA_SHA256:
-        raise RevisionConfigError("Reloaded primary epoch data hash changed.")
+    if aggregate.hexdigest() != expected_epoch_data_sha256:
+        raise RevisionConfigError(f"Reloaded {variant} epoch data hash changed.")
     if negative_times is None or not np.all(np.diff(negative_times) > 0):
         raise RevisionConfigError("Negative-time axis is absent or non-monotonic.")
     if negative_times[0] < -2.0 or np.any(negative_times >= 0.0):
         raise RevisionConfigError("Negative-time axis violates -2 <= t < 0.")
     if not np.isfinite(response).all():
-        raise RevisionConfigError("Primary epoch response contains non-finite values.")
+        raise RevisionConfigError(
+            f"{variant} epoch response contains non-finite values."
+        )
     return response, negative_times, numeric_array_hash(negative_times)
 
 
@@ -981,6 +1062,8 @@ def run_resumable_null_batches(
     resume: bool,
     before_checkpoint: Callable[[int], None] | None = None,
     batch_evaluator: Callable[[int, np.ndarray], np.ndarray] | None = None,
+    target_permutations: int | None = None,
+    checkpoint_metadata: Mapping[str, Any] | None = None,
 ) -> np.ndarray:
     """Accumulate null maxima in index order and atomically checkpoint each batch.
 
@@ -991,7 +1074,24 @@ def run_resumable_null_batches(
     """
     if batch_size < 1:
         raise RevisionConfigError("Permutation batch size must be positive.")
+    target = (
+        schedule.n_permutations
+        if target_permutations is None
+        else int(target_permutations)
+    )
+    if target < 1 or target > schedule.n_permutations:
+        raise RevisionConfigError("Execution target is outside the schedule capacity.")
     maxima = np.full(schedule.n_permutations, np.nan, dtype=float)
+    metadata_json = (
+        json.dumps(checkpoint_metadata, separators=(",", ":"), sort_keys=True)
+        if checkpoint_metadata is not None
+        else None
+    )
+    metadata_sha256 = (
+        hashlib.sha256(metadata_json.encode("utf-8")).hexdigest()
+        if metadata_json is not None
+        else None
+    )
     start = 0
     if checkpoint_path.exists():
         if not resume:
@@ -1002,12 +1102,25 @@ def run_resumable_null_batches(
             stored_hash = str(stored["schedule_sha256"].item())
             completed = int(stored["completed_permutations"].item())
             restored = np.asarray(stored["null_maxima"], dtype=float)
+            stored_metadata_sha256 = (
+                str(stored["checkpoint_metadata_sha256"].item())
+                if "checkpoint_metadata_sha256" in stored
+                else None
+            )
         if stored_hash != schedule.schedule_sha256 or restored.shape != maxima.shape:
             raise RevisionConfigError(
                 "Checkpoint schedule identity or dimensions changed."
             )
         if completed < 0 or completed > schedule.n_permutations:
             raise RevisionConfigError("Checkpoint completion count is invalid.")
+        if completed > target:
+            raise RevisionConfigError(
+                "Execution target cannot regress below checkpoint completion."
+            )
+        if stored_metadata_sha256 != metadata_sha256:
+            raise RevisionConfigError(
+                "Checkpoint scientific, input, variant, or backend identity changed."
+            )
         if (
             not np.isfinite(restored[:completed]).all()
             or np.isfinite(restored[completed:]).any()
@@ -1015,8 +1128,8 @@ def run_resumable_null_batches(
             raise RevisionConfigError("Checkpoint completion mask is inconsistent.")
         maxima = restored
         start = completed
-    for batch_start in range(start, schedule.n_permutations, batch_size):
-        batch_end = min(schedule.n_permutations, batch_start + batch_size)
+    for batch_start in range(start, target, batch_size):
+        batch_end = min(target, batch_start + batch_size)
         if batch_evaluator is None:
             for permutation_index in range(batch_start, batch_end):
                 statistic = statistic_for_row_map(schedule.row_maps[permutation_index])
@@ -1037,17 +1150,26 @@ def run_resumable_null_batches(
             maxima[batch_start:batch_end] = evaluated
         if before_checkpoint is not None:
             before_checkpoint(batch_end)
-        atomic_save_npz(
-            checkpoint_path,
-            schedule_sha256=np.asarray(schedule.schedule_sha256),
-            completed_permutations=np.asarray(batch_end, dtype=np.int64),
-            null_maxima=maxima,
-        )
-    if not np.isfinite(maxima).all():
+        checkpoint_arrays: dict[str, np.ndarray] = {
+            "schedule_sha256": np.asarray(schedule.schedule_sha256),
+            "completed_permutations": np.asarray(batch_end, dtype=np.int64),
+            "null_maxima": maxima,
+        }
+        if metadata_json is not None and metadata_sha256 is not None:
+            checkpoint_arrays["checkpoint_metadata_json"] = np.asarray(metadata_json)
+            checkpoint_arrays["checkpoint_metadata_sha256"] = np.asarray(
+                metadata_sha256
+            )
+        atomic_save_npz(checkpoint_path, **checkpoint_arrays)
+    if not np.isfinite(maxima[:target]).all():
         raise RevisionConfigError(
             "Completed null checkpoint contains non-finite maxima."
         )
-    return maxima
+    if np.isfinite(maxima[target:]).any():
+        raise RevisionConfigError(
+            "Checkpoint contains maxima beyond the execution target."
+        )
+    return maxima[:target]
 
 
 def gate_outcome(minimum_corrected_p: float) -> str:

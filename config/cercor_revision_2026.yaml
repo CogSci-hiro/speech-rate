@@ -120,7 +120,7 @@ cercor_revision_2026:
       permutation_backend: "verified_ready"
       self_rate_primary: "verified_executed_definitive"
       partner_rate_primary: "verified_executed_intermediate"
-      self_rate_preprocessing_sensitivities: "authorized_pending_implementation"
+      self_rate_preprocessing_sensitivities: "verified_ready_for_preliminary_execution"
       joint_models: "unqualified_not_implemented"
       direct_contrast: "unqualified_not_implemented"
       f_statistics: "unqualified_not_implemented"

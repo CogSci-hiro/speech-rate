@@ -25,6 +25,7 @@ from rate.revision import (
     ScientificRunMetadata,
     base_manifest_payload,
     build_permutation_blocks,
+    configuration_hash,
     generate_permutation_schedule,
     load_cercor_revision_config,
     plan_revision_run,
@@ -38,6 +39,7 @@ from rate.revision.eeg_gatekeeper import (
     fit_full_t_only,
     gate_outcome,
     load_primary_negative_epoch_cube,
+    load_negative_epoch_cube,
     null_maximum,
     prepare_partner_rate_metadata,
     prepare_self_rate_metadata,
@@ -47,9 +49,11 @@ from rate.revision.eeg_gatekeeper import (
     summarize_significant_components,
     to_lmeeeg_formula,
     validate_primary_epoch_inputs,
+    validate_epoch_inputs,
     write_json,
 )
 from rate.revision.epochs import (
+    build_time_geometry,
     load_and_validate_canonical_metadata,
     numeric_array_hash,
 )
@@ -78,6 +82,49 @@ METADATA_RUN_ID = (
 EPOCH_RUN_ID = (
     "epoch-extraction__primary-no-epoch-correction__common-case__"
     "result-independent-epochs__development__cfg-d7082225dc85__run-fce7535c0e34"
+)
+SENSITIVITY_EPOCH_RUNS = {
+    "sensitivity_early_baseline": (
+        "epoch-extraction__sensitivity-early-baseline__common-case__"
+        "result-independent-epochs__development__cfg-d7082225dc85__run-f50870d902a0"
+    ),
+    "sensitivity_preonset_detrend": (
+        "epoch-extraction__sensitivity-preonset-detrend__common-case__"
+        "result-independent-epochs__development__cfg-d7082225dc85__run-35969aaf49d7"
+    ),
+}
+SENSITIVITY_EPOCH_IDENTITIES = {
+    "sensitivity_early_baseline": {
+        "epoch_index_sha256": "954d29385b599c761579e50f86a9d3f70348d191a6b16f7109b6afbaa284e67b",
+        "epoch_data_sha256": "ff90ad0709ef3d98f9b5353b904993b2408aed4259c6744fa562e8854ce715f6",
+    },
+    "sensitivity_preonset_detrend": {
+        "epoch_index_sha256": "9358dd341ece04c3917f1153bb52105f4c4b93e1247d78b72fec183ecfa34f5f",
+        "epoch_data_sha256": "2549a8760b32187fc76fadda1b3b3c98597ce4ac5901477ca78efe12a7619321",
+    },
+}
+SENSITIVITY_VARIANTS = tuple(SENSITIVITY_EPOCH_RUNS)
+SENSITIVITY_TARGETS = (500, 1000, 5000)
+SENSITIVITY_SCHEDULE_CAPACITY = 5000
+SENSITIVITY_SCHEDULE_SEED = 2026090321
+SENSITIVITY_PRODUCER_CONFIG_SHA256 = (
+    "d7082225dc85c8b88b59e2d33a392efb2e8380634d4860215876752706b27759"
+)
+SENSITIVITY_PRODUCER_DIRTY_COMMIT = "d9c0ff8477c56fd30ac8a4ea61603ba78adc09a0"
+SENSITIVITY_PRODUCER_RECONCILIATION_COMMIT = "d350f3c839457f7da257cf6df50fbaff3ff89284"
+SENSITIVITY_PRODUCER_DIRTY_FILES = (
+    "docs/cercor_revision_developer.md",
+    "src/rate/cli/main.py",
+    "src/rate/revision/__init__.py",
+    "docs/cercor_revision_epoch_trace_2026-09-03.md",
+    "src/rate/cli/commands/cercor_build_epochs.py",
+    "src/rate/revision/epochs.py",
+    "tests/unit/test_cercor_revision_epochs.py",
+)
+HISTORICAL_STEP7_INTERMEDIATE_RUN_ID = (
+    "self-rate-eeg-gatekeeper__primary-no-epoch-correction__"
+    "common-case-4747-negative-time-64x128__self-rate-partial-t-two-sided-tfce__"
+    "intermediate__cfg-e4af4a5a352e__run-213d39a8f9dc"
 )
 OUTPUT_NAMES = (
     "self_rate_permutation_schedule.npz",
@@ -122,6 +169,17 @@ def add_subparser(subparsers) -> ArgumentParser:
     parser.add_argument("--epoch-index")
     parser.add_argument("--epoch-validation")
     parser.add_argument(
+        "--preprocessing-variant",
+        choices=("primary_no_epoch_correction", *SENSITIVITY_VARIANTS),
+        default="primary_no_epoch_correction",
+    )
+    parser.add_argument(
+        "--execution-target",
+        type=int,
+        choices=SENSITIVITY_TARGETS,
+        help="Extendable sensitivity prefix target; required only for sensitivities.",
+    )
+    parser.add_argument(
         "--level", choices=[level.value for level in RunLevel], default="intermediate"
     )
     parser.add_argument("--batch-size", type=int, default=5)
@@ -141,7 +199,9 @@ def register_subparser(subparsers) -> ArgumentParser:
     return add_subparser(subparsers)
 
 
-def _default_paths(revision_root: Path) -> tuple[Path, Path, Path, Path]:
+def _default_paths(
+    revision_root: Path, variant: str = "primary_no_epoch_correction"
+) -> tuple[Path, Path, Path, Path]:
     development = revision_root / "development_only"
     canonical = (
         development
@@ -149,15 +209,20 @@ def _default_paths(revision_root: Path) -> tuple[Path, Path, Path, Path]:
         / "outputs"
         / f"{METADATA_RUN_ID}__canonical_metadata.parquet"
     )
-    epoch_root = development / EPOCH_RUN_ID
+    epoch_run_id = (
+        EPOCH_RUN_ID
+        if variant == "primary_no_epoch_correction"
+        else SENSITIVITY_EPOCH_RUNS[variant]
+    )
+    epoch_root = development / epoch_run_id
     epoch_index = (
-        epoch_root / "outputs" / f"{EPOCH_RUN_ID}__ordered_epoch_index.parquet"
+        epoch_root / "outputs" / f"{epoch_run_id}__ordered_epoch_index.parquet"
     )
     validation = (
-        epoch_root / "outputs" / f"{EPOCH_RUN_ID}__transformation_validation.json"
+        epoch_root / "outputs" / f"{epoch_run_id}__transformation_validation.json"
     )
     producer_manifest = (
-        epoch_root / "manifests" / f"{EPOCH_RUN_ID}__run_provenance_manifest.json"
+        epoch_root / "manifests" / f"{epoch_run_id}__run_provenance_manifest.json"
     )
     return canonical, epoch_index, validation, producer_manifest
 
@@ -166,6 +231,173 @@ def _output_mapping(
     paths: tuple[Path, ...], output_names: tuple[str, ...] = OUTPUT_NAMES
 ) -> dict[str, Path]:
     return dict(zip(output_names, paths, strict=True))
+
+
+def _sensitivity_output_names(target: int) -> tuple[str, ...]:
+    return (
+        *tuple(
+            name for name in OUTPUT_NAMES if name != "self_rate_gatekeeper_summary.json"
+        ),
+        f"self_rate_gatekeeper_summary_{target}.json",
+    )
+
+
+def _validate_sensitivity_producer(
+    *,
+    variant: str,
+    producer_manifest_path: Path,
+    revision_config,
+    epoch_index_path: Path,
+    validation_path: Path,
+    epoch_index: pd.DataFrame,
+) -> Mapping[str, Any]:
+    """Validate the historical transformed-epoch producer and retain its caveat."""
+    payload = json.loads(producer_manifest_path.read_text(encoding="utf-8"))
+    validate_manifest_payload(payload)
+    expected_run_id = SENSITIVITY_EPOCH_RUNS[variant]
+    if (
+        payload.get("run_identity") != expected_run_id
+        or payload.get("configuration", {}).get("sha256")
+        != SENSITIVITY_PRODUCER_CONFIG_SHA256
+        or payload.get("lifecycle", {}).get("status") != "success"
+        or not payload.get("lifecycle", {}).get("complete")
+    ):
+        raise RevisionConfigError(
+            f"Historical {variant} producer identity or completion changed."
+        )
+    producer_git = payload.get("git", {})
+    if (
+        producer_git.get("commit_hash") != SENSITIVITY_PRODUCER_DIRTY_COMMIT
+        or producer_git.get("dirty") is not True
+        or tuple(producer_git.get("dirty_files", ()))
+        != SENSITIVITY_PRODUCER_DIRTY_FILES
+    ):
+        raise RevisionConfigError(
+            f"Historical {variant} dirty-producer record changed."
+        )
+    old_revision = payload["configuration"]["snapshot"]["cercor_revision_2026"]
+    current = revision_config.revision
+    relevant = {
+        "events": current["events"],
+        "eeg_time": current["eeg_time"],
+        "epoch_variants": current["epoch_variants"],
+        "input_path_settings": {
+            key: current["paths"][key]
+            for key in (
+                "continuous_input_kind",
+                "continuous_input_filter_hz",
+                "continuous_input_sampling_hz",
+                "revision_namespace",
+            )
+        },
+    }
+    historical_relevant = {
+        "events": old_revision["events"],
+        "eeg_time": old_revision["eeg_time"],
+        "epoch_variants": old_revision["epoch_variants"],
+        "input_path_settings": {
+            key: old_revision["paths"][key] for key in relevant["input_path_settings"]
+        },
+    }
+    if historical_relevant != relevant:
+        raise RevisionConfigError(
+            f"Historical {variant} producer settings differ from current requirements."
+        )
+    required_paths = {
+        str(epoch_index_path.resolve()),
+        str(validation_path.resolve()),
+        *(
+            str(Path(value).resolve())
+            for value in epoch_index["epoch_file"].astype(str)
+        ),
+    }
+    recorded = {
+        str(Path(str(item.get("canonical_path", ""))).resolve()): item
+        for item in payload.get("outputs", [])
+    }
+    missing = sorted(required_paths.difference(recorded))
+    if missing:
+        raise RevisionConfigError(
+            f"Historical {variant} producer manifest omits {missing[0]}."
+        )
+    checked = 0
+    for path_string in sorted(required_paths):
+        current_identity = identify_input(Path(path_string), force_hash=True).as_dict()
+        record = recorded[path_string]
+        if (
+            not current_identity["exists"]
+            or current_identity["sha256"] != record.get("sha256")
+            or current_identity["size_bytes"] != record.get("size_bytes")
+        ):
+            raise RevisionConfigError(
+                f"Historical {variant} output identity changed: {path_string}."
+            )
+        checked += 1
+    geometry = build_time_geometry(revision_config)
+    if (
+        variant == "sensitivity_early_baseline"
+        and int(geometry.early_baseline_mask.sum()) != 33
+    ):
+        raise RevisionConfigError("Frozen early baseline is not exactly 33 samples.")
+    return {
+        "status": "qualified_with_recorded_dirty_producer_limitation",
+        "producer_manifest": str(producer_manifest_path),
+        "producer_configuration_sha256": SENSITIVITY_PRODUCER_CONFIG_SHA256,
+        "producer_git_commit": SENSITIVITY_PRODUCER_DIRTY_COMMIT,
+        "producer_git_dirty": True,
+        "producer_dirty_files": list(SENSITIVITY_PRODUCER_DIRTY_FILES),
+        "producer_dirty_state_reconciled_in_later_commit": (
+            SENSITIVITY_PRODUCER_RECONCILIATION_COMMIT
+        ),
+        "residual_provenance_limitation": (
+            "The transformed epochs were produced from a recorded dirty worktree; "
+            "actual artifacts and all relevant frozen settings qualify, but upstream "
+            "production provenance is not relabelled clean."
+        ),
+        "relevant_configuration_sha256": configuration_hash(relevant),
+        "verified_output_count": checked,
+        "all_required_output_hashes_match": True,
+        "regeneration_required": False,
+    }
+
+
+def _historical_schedule_compatibility(
+    *, revision_root: Path, model_metadata: pd.DataFrame, master_schedule
+) -> Mapping[str, Any]:
+    output_root = (
+        revision_root
+        / RunLevel.INTERMEDIATE.directory_name
+        / HISTORICAL_STEP7_INTERMEDIATE_RUN_ID
+        / "outputs"
+    )
+    base = f"{HISTORICAL_STEP7_INTERMEDIATE_RUN_ID}__self_rate_permutation_schedule"
+    historical = load_schedule_bundle(
+        schedule_path=output_root / f"{base}.npz",
+        metadata_path=output_root / f"{base}_metadata.json",
+        metadata=model_metadata,
+    )
+    regenerated_1000 = generate_permutation_schedule(
+        master_schedule.blocks,
+        n_permutations=1000,
+        seed=SENSITIVITY_SCHEDULE_SEED,
+    )
+    if (
+        historical.schedule_sha256 != regenerated_1000.schedule_sha256
+        or not np.array_equal(historical.row_maps, master_schedule.row_maps[:1000])
+        or not np.array_equal(historical.offsets, master_schedule.offsets[:1000])
+    ):
+        raise RevisionConfigError(
+            "Extendable sensitivity schedule is not compatible with historical Step 7."
+        )
+    return {
+        "status": "ok",
+        "seed": SENSITIVITY_SCHEDULE_SEED,
+        "master_capacity": SENSITIVITY_SCHEDULE_CAPACITY,
+        "master_schedule_sha256": master_schedule.schedule_sha256,
+        "historical_1000_schedule_sha256": historical.schedule_sha256,
+        "regenerated_1000_schedule_sha256": regenerated_1000.schedule_sha256,
+        "first_1000_row_maps_and_offsets_equal": True,
+    }
 
 
 def _step7_stage(revision_config, level: RunLevel) -> Mapping[str, Any]:
@@ -177,8 +409,14 @@ def _step7_stage(revision_config, level: RunLevel) -> Mapping[str, Any]:
     return revision_config.revision["inference"]["permutation_stages"][level.value]
 
 
-def _reporting_status(level: RunLevel) -> str:
+def _reporting_status(level: RunLevel, *, sensitivity_target: int | None = None) -> str:
     """Keep intermediate reporting provisional and label definitive output final."""
+    if sensitivity_target is not None:
+        return (
+            "preliminary_priority_guiding_not_manuscript_final"
+            if sensitivity_target == 500
+            else f"sensitivity_extension_{sensitivity_target}_policy_not_predecided"
+        )
     if level is RunLevel.INTERMEDIATE:
         return "intermediate_provisional_not_manuscript_final"
     if level is RunLevel.DEFINITIVE:
@@ -189,7 +427,11 @@ def _reporting_status(level: RunLevel) -> str:
 
 
 def _validate_execution_amendment(
-    args: Namespace, level: RunLevel, *, partner_rate: bool = False
+    args: Namespace,
+    level: RunLevel,
+    *,
+    partner_rate: bool = False,
+    sensitivity: bool = False,
 ) -> None:
     workers = int(args.permutation_workers)
     if workers < 1 or workers > MAX_PERMUTATION_WORKERS:
@@ -210,7 +452,7 @@ def _validate_execution_amendment(
                 "authorized pre-fix commit."
             )
         return
-    if workers > 1 and level is not RunLevel.DEFINITIVE:
+    if workers > 1 and level is not RunLevel.DEFINITIVE and not sensitivity:
         raise RevisionConfigError(
             "Concurrent permutation workers are authorized only for definitive Step 7."
         )
@@ -224,6 +466,34 @@ def _validate_execution_amendment(
             raise RevisionConfigError(
                 "Implementation-commit handoff does not match the authorized source."
             )
+
+
+def _sensitivity_execution_settings(
+    args: Namespace, *, partner_rate: bool
+) -> tuple[str, int | None]:
+    variant = str(getattr(args, "preprocessing_variant", "primary_no_epoch_correction"))
+    target = getattr(args, "execution_target", None)
+    if partner_rate and (
+        variant != "primary_no_epoch_correction" or target is not None
+    ):
+        raise RevisionConfigError("Step 8 cannot route to self-rate sensitivities.")
+    if variant == "primary_no_epoch_correction":
+        if target is not None:
+            raise RevisionConfigError(
+                "--execution-target is reserved for preprocessing sensitivities."
+            )
+        return variant, None
+    if target is None:
+        raise RevisionConfigError(
+            "A preprocessing sensitivity requires --execution-target."
+        )
+    if int(target) not in SENSITIVITY_TARGETS:
+        raise RevisionConfigError("Unsupported sensitivity execution target.")
+    if str(args.level) != RunLevel.INTERMEDIATE.value:
+        raise RevisionConfigError(
+            "Sensitivity scientific identity uses the intermediate protected namespace."
+        )
+    return variant, int(target)
 
 
 def _initialize_parallel_permutation_worker(
@@ -509,7 +779,7 @@ def _validate_completed_step7_definitive_manifest(
         "all_recorded_output_hashes_match": True,
         "step7_scientific_configuration_resolves_identically": True,
         "protected_configuration_paths": [".".join(path) for path in protected_paths],
-        "current_configuration_addition_is_step8_only": True,
+        "current_configuration_additions_do_not_change_step7_protected_paths": True,
     }
 
 
@@ -560,11 +830,18 @@ def _finish_manifest(
         "completed_at_utc": utc_now(),
     }
     payload["runtime_seconds"] = max(0.0, time.monotonic() - started)
-    payload["outputs"] = [
+    current_outputs = [
         identify_input(output, force_hash=True).as_dict()
         for output in outputs
         if output.exists()
     ]
+    merged_outputs = {
+        str(item.get("canonical_path")): item for item in payload.get("outputs", [])
+    }
+    merged_outputs.update(
+        {str(item.get("canonical_path")): item for item in current_outputs}
+    )
+    payload["outputs"] = [merged_outputs[key] for key in sorted(merged_outputs)]
     if error is not None:
         payload["warnings"].append(f"{type(error).__name__}: {error}")
     _write_manifest(path, payload)
@@ -579,19 +856,33 @@ def _load_or_create_manifest(
     partner_rate: bool = False,
 ) -> tuple[dict[str, Any], float]:
     started = time.monotonic()
+    variant = str(getattr(args, "preprocessing_variant", "primary_no_epoch_correction"))
+    target = getattr(args, "execution_target", None)
+    sensitivity = variant in SENSITIVITY_VARIANTS
     if args.resume:
         if not plan.manifest_path.exists():
             raise RevisionConfigError("--resume requested but no run manifest exists.")
         payload = json.loads(plan.manifest_path.read_text(encoding="utf-8"))
         if payload["configuration"]["sha256"] != plan.config.config_hash:
             raise RevisionConfigError("Resume manifest configuration hash changed.")
-        if (
-            payload["run_identity"] != plan.run_identity
-            or payload["lifecycle"]["complete"]
-        ):
-            raise RevisionConfigError(
-                "Resume manifest identity is invalid or already complete."
-            )
+        if payload["run_identity"] != plan.run_identity:
+            raise RevisionConfigError("Resume manifest identity is invalid.")
+        if payload["lifecycle"]["complete"]:
+            history = payload.get("execution_target_history", [])
+            completed_targets = [
+                int(item["target_permutations"])
+                for item in history
+                if item.get("status") == "success"
+            ]
+            if (
+                not sensitivity
+                or target is None
+                or not completed_targets
+                or int(target) <= max(completed_targets)
+            ):
+                raise RevisionConfigError(
+                    "Completed manifest can reopen only for a larger sensitivity target."
+                )
         original_commit = str(payload["git"]["commit_hash"])
         current_commit = str(plan.git_state.commit_hash)
         if original_commit != current_commit:
@@ -629,6 +920,9 @@ def _load_or_create_manifest(
             )
         payload["lifecycle"]["status"] = "running"
         payload["lifecycle"]["completed_at_utc"] = None
+        if sensitivity:
+            payload["scientific_design"]["permutation_count"] = int(target)
+            payload["execution_control"]["current_target_permutations"] = int(target)
         payload["execution_backend"] = {
             "permutation_workers": int(args.permutation_workers),
             "worker_start_method": (
@@ -640,7 +934,13 @@ def _load_or_create_manifest(
         payload["warnings"].append("Deterministic run resumed from atomic checkpoint.")
         _write_manifest(plan.manifest_path, payload)
         return payload, started
-    if partner_rate:
+    if sensitivity:
+        stage_warning = (
+            f"Self-rate preprocessing sensitivity target {int(target)} is an "
+            "execution prefix; the 500-permutation stage is preliminary and "
+            "does not inherit the Step 7 intermediate gate thresholds."
+        )
+    elif partner_rate:
         stage_warning = (
             "Step 8 is an intermediate 1,000-permutation gate; no definitive "
             "partner-rate run is authorized here."
@@ -668,6 +968,16 @@ def _load_or_create_manifest(
             str(args.batch_size),
             "--permutation-workers",
             str(args.permutation_workers),
+            *(
+                [
+                    "--preprocessing-variant",
+                    variant,
+                    "--execution-target",
+                    str(target),
+                ]
+                if sensitivity
+                else []
+            ),
             "--execute-study",
         ],
         working_directory=Path.cwd(),
@@ -688,6 +998,21 @@ def _load_or_create_manifest(
         "parent_is_only_checkpoint_writer": True,
         "ordered_permutation_index_aggregation": True,
     }
+    if sensitivity:
+        payload["execution_control"] = {
+            "scientific_run_identity_independent_of_execution_target": True,
+            "current_target_permutations": int(target),
+            "schedule_capacity_permutations": SENSITIVITY_SCHEDULE_CAPACITY,
+            "allowed_prefix_targets": list(SENSITIVITY_TARGETS),
+            "preliminary_at_500": True,
+            "automatic_extension_authorized": False,
+            "preserve_target_specific_summaries": True,
+        }
+        payload["execution_target_history"] = []
+        payload["warnings"].append(
+            "Sensitivity epoch producer provenance remains explicitly dirty; "
+            "downstream qualification verifies recorded artifact hashes."
+        )
     _write_manifest(plan.manifest_path, payload)
     return payload, started
 
@@ -795,9 +1120,23 @@ def run_rate_eeg_gatekeeper(
                 "--dry-run and --execute-study are mutually exclusive."
             )
         level = RunLevel(args.level)
-        _validate_execution_amendment(args, level, partner_rate=partner_rate)
+        preprocessing_variant, sensitivity_target = _sensitivity_execution_settings(
+            args, partner_rate=partner_rate
+        )
+        sensitivity = sensitivity_target is not None
+        _validate_execution_amendment(
+            args, level, partner_rate=partner_rate, sensitivity=sensitivity
+        )
         stage = _step7_stage(revision_config, level)
-        output_names = PARTNER_OUTPUT_NAMES if partner_rate else OUTPUT_NAMES
+        output_names = (
+            PARTNER_OUTPUT_NAMES
+            if partner_rate
+            else (
+                _sensitivity_output_names(sensitivity_target)
+                if sensitivity_target is not None
+                else OUTPUT_NAMES
+            )
+        )
         output_prefix = "partner_rate" if partner_rate else "self_rate"
         command_name = (
             "cercor-run-partner-rate-eeg"
@@ -819,6 +1158,8 @@ def run_rate_eeg_gatekeeper(
         )
         default_canonical, default_index, default_validation, producer_manifest = (
             _default_paths(revision_root)
+            if preprocessing_variant == "primary_no_epoch_correction"
+            else _default_paths(revision_root, preprocessing_variant)
         )
         canonical_path = (
             Path(args.canonical_metadata)
@@ -832,11 +1173,34 @@ def run_rate_eeg_gatekeeper(
         canonical = load_and_validate_canonical_metadata(canonical_path)
         epoch_index = pd.read_parquet(epoch_index_path)
         transformation = json.loads(validation_path.read_text(encoding="utf-8"))
-        compatibility = validate_primary_epoch_inputs(
-            canonical=canonical,
-            epoch_index=epoch_index,
-            transformation_validation=transformation,
-        )
+        if sensitivity:
+            identities = SENSITIVITY_EPOCH_IDENTITIES[preprocessing_variant]
+            compatibility = validate_epoch_inputs(
+                canonical=canonical,
+                epoch_index=epoch_index,
+                transformation_validation=transformation,
+                variant=preprocessing_variant,
+                expected_epoch_index_sha256=identities["epoch_index_sha256"],
+                expected_epoch_data_sha256=identities["epoch_data_sha256"],
+            )
+            producer_qualification = _validate_sensitivity_producer(
+                variant=preprocessing_variant,
+                producer_manifest_path=producer_manifest,
+                revision_config=revision_config,
+                epoch_index_path=epoch_index_path,
+                validation_path=validation_path,
+                epoch_index=epoch_index,
+            )
+            compatibility = {
+                **compatibility,
+                "producer_qualification": producer_qualification,
+            }
+        else:
+            compatibility = validate_primary_epoch_inputs(
+                canonical=canonical,
+                epoch_index=epoch_index,
+                transformation_validation=transformation,
+            )
         if partner_rate:
             model_metadata, scaling = prepare_partner_rate_metadata(
                 canonical, config=revision_config
@@ -855,11 +1219,31 @@ def run_rate_eeg_gatekeeper(
             model_metadata,
             expected_event_ids=model_metadata["event_id"].astype(str).tolist(),
         )
-        n_permutations = int(stage["n_permutations"])
+        execution_target = (
+            int(sensitivity_target)
+            if sensitivity_target is not None
+            else int(stage["n_permutations"])
+        )
+        schedule_capacity = (
+            SENSITIVITY_SCHEDULE_CAPACITY if sensitivity else execution_target
+        )
         seed_contrast = "other_rate" if partner_rate else "self_rate"
-        seed = int(stage["seeds"][seed_contrast])
+        seed = (
+            SENSITIVITY_SCHEDULE_SEED
+            if sensitivity
+            else int(stage["seeds"][seed_contrast])
+        )
         schedule = generate_permutation_schedule(
-            blocks, n_permutations=n_permutations, seed=seed
+            blocks, n_permutations=schedule_capacity, seed=seed
+        )
+        schedule_compatibility = (
+            _historical_schedule_compatibility(
+                revision_root=revision_root,
+                model_metadata=model_metadata,
+                master_schedule=schedule,
+            )
+            if sensitivity
+            else None
         )
         input_paths = [
             revision_config.source_path,
@@ -878,9 +1262,13 @@ def run_rate_eeg_gatekeeper(
             analysis_name=(
                 "partner_rate_eeg_gatekeeper"
                 if partner_rate
-                else "self_rate_eeg_gatekeeper"
+                else (
+                    "self_rate_eeg_preprocessing_sensitivity"
+                    if sensitivity
+                    else "self_rate_eeg_gatekeeper"
+                )
             ),
-            preprocessing_variant="primary_no_epoch_correction",
+            preprocessing_variant=preprocessing_variant,
             sample_id="common_case_4747_negative_time_64x128",
             model_or_contrast_id=(
                 "adjacent_partner_rate_partial_t_two_sided_tfce"
@@ -944,14 +1332,19 @@ def run_rate_eeg_gatekeeper(
             "study_eeg_loaded": False,
             "model_fitted": False,
             "reporting_level": level.value,
-            "reporting_status": _reporting_status(level),
+            "reporting_status": _reporting_status(
+                level, sensitivity_target=sensitivity_target
+            ),
             "rows": len(model_metadata),
             "map_shape": map_representation["shape"],
             "full_formula": primary["full_formula"],
             "reduced_formula": primary["reduced_formula"],
-            "n_permutations": n_permutations,
+            "execution_target_permutations": execution_target,
+            "schedule_capacity_permutations": schedule_capacity,
+            "n_permutations": execution_target,
             "seed": seed,
             "schedule_sha256": schedule.schedule_sha256,
+            "schedule_compatibility": schedule_compatibility,
             "adjacency": adjacency.audit,
             "tfce": revision_config.revision["inference"]["tfce"],
             "upstream_compatibility": compatibility,
@@ -1007,7 +1400,7 @@ def run_rate_eeg_gatekeeper(
             },
             permutation_method=SCHEDULE_ALGORITHM,
             exchangeability_blocks=("subject_id", "run"),
-            permutation_count=n_permutations,
+            permutation_count=execution_target,
             random_seed=seed,
             sensor_adjacency_identity=str(adjacency.audit["sensor_matrix_sha256"]),
         )
@@ -1043,9 +1436,19 @@ def run_rate_eeg_gatekeeper(
                 metadata_path=schedule_metadata_path,
             )
 
-        response, times_s, time_hash = load_primary_negative_epoch_cube(
-            epoch_index=epoch_index, expected_channels=channels
-        )
+        if sensitivity:
+            response, times_s, time_hash = load_negative_epoch_cube(
+                epoch_index=epoch_index,
+                expected_channels=channels,
+                expected_epoch_data_sha256=SENSITIVITY_EPOCH_IDENTITIES[
+                    preprocessing_variant
+                ]["epoch_data_sha256"],
+                variant=preprocessing_variant,
+            )
+        else:
+            response, times_s, time_hash = load_primary_negative_epoch_cube(
+                epoch_index=epoch_index, expected_channels=channels
+            )
         reduced = fit_reduced_model_state(
             response,
             model_metadata,
@@ -1166,6 +1569,31 @@ def run_rate_eeg_gatekeeper(
                 },
             )
 
+        checkpoint_metadata = (
+            {
+                "schema_version": "step7-sensitivity-checkpoint-1.0.0",
+                "preprocessing_variant": preprocessing_variant,
+                "configuration_sha256": revision_config.config_hash,
+                "ordered_event_ids_sha256": EXPECTED_ORDERED_EVENT_IDS_SHA256,
+                "ordered_epoch_index_sha256": compatibility[
+                    "ordered_epoch_index_sha256"
+                ],
+                "epoch_data_sha256": compatibility["epoch_data_sha256"],
+                "full_formula": primary["full_formula"],
+                "reduced_formula": primary["reduced_formula"],
+                "scaling_sha256": configuration_hash(scaling),
+                "numerical_fitting_sha256": configuration_hash(numerical_fitting),
+                "tfce_sha256": configuration_hash(tfce_parameters),
+                "adjacency_sha256": adjacency.audit["combined_sparse_sha256"],
+                "schedule_algorithm": SCHEDULE_ALGORITHM,
+                "schedule_seed": seed,
+                "schedule_capacity": schedule_capacity,
+                "backend": "verified_lmeeeg_reduced_freedman_lane_tfce_v1",
+            }
+            if sensitivity
+            else None
+        )
+
         with _parallel_batch_evaluator(
             workers=int(args.permutation_workers),
             fitted_values=reduced.fitted_values,
@@ -1189,6 +1617,8 @@ def run_rate_eeg_gatekeeper(
                 resume=args.resume,
                 before_checkpoint=save_permutation_diagnostics,
                 batch_evaluator=batch_evaluator,
+                target_permutations=execution_target,
+                checkpoint_metadata=checkpoint_metadata,
             )
         corrected_p = corrected_p_from_null_maxima(observed_tfce, null_maxima)
         signed_tfce = observed_tfce.signed_by_observed_t
@@ -1215,7 +1645,15 @@ def run_rate_eeg_gatekeeper(
         summary = {
             "status": "success",
             "reporting_level": level.value,
-            "reporting_status": _reporting_status(level),
+            "reporting_status": _reporting_status(
+                level, sensitivity_target=sensitivity_target
+            ),
+            "preprocessing_variant": preprocessing_variant,
+            "execution_target_permutations": execution_target,
+            "schedule_capacity_permutations": schedule_capacity,
+            "stage_is_preliminary": bool(sensitivity_target == 500),
+            "stage_does_not_inherit_intermediate_gate_thresholds": bool(sensitivity),
+            "automatic_extension_authorized": False,
             "configuration_sha256": revision_config.config_hash,
             "git_commit": plan.git_state.commit_hash,
             "full_formula": primary["full_formula"],
@@ -1247,7 +1685,11 @@ def run_rate_eeg_gatekeeper(
             "permutations": {
                 "count": len(null_maxima),
                 "seed": seed,
-                "schedule_sha256": schedule.schedule_sha256,
+                "master_schedule_sha256": schedule.schedule_sha256,
+                "execution_prefix_schedule_sha256": generate_permutation_schedule(
+                    blocks, n_permutations=execution_target, seed=seed
+                ).schedule_sha256,
+                "schedule_compatibility": schedule_compatibility,
                 "minimum_possible_p": 1 / (len(null_maxima) + 1),
                 "monte_carlo_formula": tfce_cfg["p_value_formula"],
             },
@@ -1258,14 +1700,21 @@ def run_rate_eeg_gatekeeper(
                 np.sum(corrected_p <= float(tfce_cfg["alpha"]))
             ),
             "components": components,
-            "gate_outcome": _gate_outcome_for_level(
-                minimum_p, level=level, alpha=float(tfce_cfg["alpha"])
+            "gate_outcome": (
+                "preliminary_no_gate_decision"
+                if sensitivity
+                else _gate_outcome_for_level(
+                    minimum_p, level=level, alpha=float(tfce_cfg["alpha"])
+                )
             ),
             "observed_fit_diagnostics": observed.diagnostics,
             "reduced_fit_diagnostics": reduced.diagnostics,
             "stationarity": stationarity,
             "scaling": scaling,
         }
+        if sensitivity:
+            summary["producer_qualification"] = compatibility["producer_qualification"]
+            summary["checkpoint_identity"] = checkpoint_metadata
         if partner_rate:
             outcome = summary["gate_outcome"]
             recommendation_key = (
@@ -1295,7 +1744,38 @@ def run_rate_eeg_gatekeeper(
                 "recommendation": recommendation,
                 "recommendation_only_no_escalation_executed": True,
             }
-        write_json(outputs[f"{output_prefix}_gatekeeper_summary.json"], summary)
+        summary_logical_name = (
+            f"self_rate_gatekeeper_summary_{execution_target}.json"
+            if sensitivity
+            else f"{output_prefix}_gatekeeper_summary.json"
+        )
+        write_json(outputs[summary_logical_name], summary)
+        if sensitivity:
+            summary_identity = identify_input(
+                outputs[summary_logical_name], force_hash=True
+            ).as_dict()
+            history = manifest_payload.setdefault("execution_target_history", [])
+            if any(
+                int(item.get("target_permutations", -1)) == execution_target
+                for item in history
+            ):
+                raise RevisionConfigError(
+                    "Sensitivity execution target already has a preserved summary."
+                )
+            history.append(
+                {
+                    "target_permutations": execution_target,
+                    "status": "success",
+                    "reporting_status": summary["reporting_status"],
+                    "completed_at_utc": utc_now(),
+                    "summary": summary_identity,
+                    "checkpoint_completed_permutations": len(null_maxima),
+                    "execution_prefix_schedule_sha256": summary["permutations"][
+                        "execution_prefix_schedule_sha256"
+                    ],
+                    "minimum_possible_p": 1 / (len(null_maxima) + 1),
+                }
+            )
         _finish_manifest(
             plan.manifest_path,
             manifest_payload,
@@ -1330,7 +1810,11 @@ def run_rate_eeg_gatekeeper(
                 "manifest": str(plan.manifest_path),
                 "summary": str(
                     _output_mapping(plan.output_paths, output_names)[
-                        f"{output_prefix}_gatekeeper_summary.json"
+                        (
+                            f"{output_prefix}_gatekeeper_summary.json"
+                            if not sensitivity
+                            else f"self_rate_gatekeeper_summary_{execution_target}.json"
+                        )
                     ]
                 ),
             },

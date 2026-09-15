@@ -35,12 +35,70 @@ from rate.revision.permutation import (
 
 FROZEN_CONFIG = Path("config/cercor_revision_2026.yaml")
 FROZEN_CHANNELS = (
-    "Fp1", "AF7", "AF3", "F1", "F3", "F5", "F7", "FT7", "FC5", "FC3", "FC1",
-    "C1", "C3", "C5", "T7", "TP7", "CP5", "CP3", "CP1", "P1", "P3", "P5",
-    "P7", "P9", "PO7", "PO3", "O1", "Iz", "Oz", "POz", "Pz", "CPz", "Fpz",
-    "Fp2", "AF8", "AF4", "AFz", "Fz", "F2", "F4", "F6", "F8", "FT8", "FC6",
-    "FC4", "FC2", "FCz", "Cz", "C2", "C4", "C6", "T8", "TP8", "CP6", "CP4",
-    "CP2", "P2", "P4", "P6", "P8", "P10", "PO8", "PO4", "O2",
+    "Fp1",
+    "AF7",
+    "AF3",
+    "F1",
+    "F3",
+    "F5",
+    "F7",
+    "FT7",
+    "FC5",
+    "FC3",
+    "FC1",
+    "C1",
+    "C3",
+    "C5",
+    "T7",
+    "TP7",
+    "CP5",
+    "CP3",
+    "CP1",
+    "P1",
+    "P3",
+    "P5",
+    "P7",
+    "P9",
+    "PO7",
+    "PO3",
+    "O1",
+    "Iz",
+    "Oz",
+    "POz",
+    "Pz",
+    "CPz",
+    "Fpz",
+    "Fp2",
+    "AF8",
+    "AF4",
+    "AFz",
+    "Fz",
+    "F2",
+    "F4",
+    "F6",
+    "F8",
+    "FT8",
+    "FC6",
+    "FC4",
+    "FC2",
+    "FCz",
+    "Cz",
+    "C2",
+    "C4",
+    "C6",
+    "T8",
+    "TP8",
+    "CP6",
+    "CP4",
+    "CP2",
+    "P2",
+    "P4",
+    "P6",
+    "P8",
+    "P10",
+    "PO8",
+    "PO4",
+    "O2",
 )
 
 
@@ -73,9 +131,11 @@ def _model_inputs(n_times: int = 2):
                     }
                 )
     metadata = pd.DataFrame(rows)
-    subject_effect = metadata["subject_id"].map(
-        {f"s{index}": float(rng.normal()) for index in range(8)}
-    ).to_numpy()
+    subject_effect = (
+        metadata["subject_id"]
+        .map({f"s{index}": float(rng.normal()) for index in range(8)})
+        .to_numpy()
+    )
     response_vector = (
         1.5 * metadata["self_rate"].to_numpy()
         + 0.4 * metadata["latency"].to_numpy()
@@ -260,7 +320,9 @@ def test_production_adapter_scaling_laws_and_volt_outputs() -> None:
         rtol=5e-5,
     )
     effect_index = list(unscaled.design_spec.fixed_column_names).index("latency")
-    variance_multiplier = float(np.linalg.inv(design.T @ design)[effect_index, effect_index])
+    variance_multiplier = float(
+        np.linalg.inv(design.T @ design)[effect_index, effect_index]
+    )
     unscaled_se = np.sqrt(unscaled.ols_residual_variance * variance_multiplier)
     scaled_se = np.sqrt(scaled.ols_residual_variance * variance_multiplier)
     np.testing.assert_allclose(scaled_se, unscaled_se * scale, rtol=2e-5)
@@ -403,9 +465,7 @@ def test_production_adapter_all_optimizer_failure_is_fail_closed(monkeypatch) ->
     numerical = load_cercor_revision_config(FROZEN_CONFIG).revision["eeg_models"][
         "self_rate_primary"
     ]["numerical_fitting"]
-    calls = _optimizer_calls_with_forced_failures(
-        monkeypatch, {"lbfgs", "bfgs", "cg"}
-    )
+    calls = _optimizer_calls_with_forced_failures(monkeypatch, {"lbfgs", "bfgs", "cg"})
 
     with pytest.raises(RevisionConfigError, match="failed to converge"):
         fit_full_model_maps(
@@ -446,9 +506,10 @@ def test_optimizer_choice_is_independent_of_focal_effect() -> None:
         latency.feature_diagnostics.iloc[0]["optimizer_attempts"]
     )
     serialized = feature_diagnostics_records(self_rate.feature_diagnostics)
-    assert json.loads(json.dumps(serialized))[0]["optimizer_attempts"][0][
-        "optimizer"
-    ] == "lbfgs"
+    assert (
+        json.loads(json.dumps(serialized))[0]["optimizer_attempts"][0]["optimizer"]
+        == "lbfgs"
+    )
 
 
 def test_signed_tfce_uses_both_tails_and_plus_one_p_values() -> None:
@@ -464,14 +525,15 @@ def test_signed_tfce_uses_both_tails_and_plus_one_p_values() -> None:
     assert transformed.negative[1, 0] > 0
     assert transformed.signed_by_observed_t[0, 1] > 0
     assert transformed.signed_by_observed_t[1, 0] < 0
-    corrected = corrected_p_from_null_maxima(
-        transformed, np.asarray([0.0, 0.5, 100.0])
-    )
-    expected = (1 + np.sum(
-        np.asarray([0.0, 0.5, 100.0])[:, None, None]
-        >= np.maximum(transformed.positive, transformed.negative)[None],
-        axis=0,
-    )) / 4
+    corrected = corrected_p_from_null_maxima(transformed, np.asarray([0.0, 0.5, 100.0]))
+    expected = (
+        1
+        + np.sum(
+            np.asarray([0.0, 0.5, 100.0])[:, None, None]
+            >= np.maximum(transformed.positive, transformed.negative)[None],
+            axis=0,
+        )
+    ) / 4
     np.testing.assert_array_equal(corrected, expected)
 
 
@@ -489,7 +551,10 @@ def test_components_never_merge_opposite_signs() -> None:
         times_s=np.asarray([-0.2, -0.1]),
         alpha=0.05,
     )
-    assert [component["direction"] for component in components] == ["positive", "negative"]
+    assert [component["direction"] for component in components] == [
+        "positive",
+        "negative",
+    ]
     assert [component["node_count"] for component in components] == [2, 2]
 
 
@@ -529,7 +594,9 @@ def test_stationarity_thresholds_are_warning_only() -> None:
         )
 
 
-def test_atomic_checkpoint_resumes_without_repeating_completed_rows(tmp_path: Path) -> None:
+def test_atomic_checkpoint_resumes_without_repeating_completed_rows(
+    tmp_path: Path,
+) -> None:
     metadata = _metadata()
     schedule = generate_permutation_schedule(
         build_permutation_blocks(metadata), n_permutations=3, seed=2026090321
@@ -579,6 +646,108 @@ def test_atomic_checkpoint_resumes_without_repeating_completed_rows(tmp_path: Pa
     np.testing.assert_array_equal(first, resumed)
 
 
+def test_extendable_checkpoint_matches_uninterrupted_prefix_run(tmp_path: Path) -> None:
+    schedule = generate_permutation_schedule(
+        build_permutation_blocks(_metadata()), n_permutations=6, seed=2026090321
+    )
+
+    def statistic(row_map: np.ndarray) -> np.ndarray:
+        return np.asarray([[float(np.dot(np.arange(len(row_map)) + 1, row_map))]])
+
+    def transform(values: np.ndarray):
+        scalar = abs(float(values.item()))
+        from rate.revision.eeg_gatekeeper import SignedTfceMaps
+
+        return SignedTfceMaps(
+            positive=np.asarray([[scalar]]),
+            negative=np.asarray([[scalar / 2]]),
+            signed_by_observed_t=np.asarray([[scalar]]),
+        )
+
+    metadata = {"variant": "sensitivity_early_baseline", "model": "frozen"}
+    uninterrupted = run_resumable_null_batches(
+        schedule=schedule,
+        statistic_for_row_map=statistic,
+        tfce_for_statistic=transform,
+        checkpoint_path=tmp_path / "uninterrupted.npz",
+        batch_size=2,
+        resume=False,
+        target_permutations=6,
+        checkpoint_metadata=metadata,
+    )
+    first = run_resumable_null_batches(
+        schedule=schedule,
+        statistic_for_row_map=statistic,
+        tfce_for_statistic=transform,
+        checkpoint_path=tmp_path / "extended.npz",
+        batch_size=2,
+        resume=False,
+        target_permutations=3,
+        checkpoint_metadata=metadata,
+    )
+    extended = run_resumable_null_batches(
+        schedule=schedule,
+        statistic_for_row_map=statistic,
+        tfce_for_statistic=transform,
+        checkpoint_path=tmp_path / "extended.npz",
+        batch_size=2,
+        resume=True,
+        target_permutations=6,
+        checkpoint_metadata=metadata,
+    )
+
+    np.testing.assert_array_equal(first, uninterrupted[:3])
+    np.testing.assert_array_equal(extended, uninterrupted)
+    with np.load(tmp_path / "extended.npz", allow_pickle=False) as checkpoint:
+        assert int(checkpoint["completed_permutations"].item()) == 6
+        assert checkpoint["null_maxima"].shape == (6,)
+
+
+def test_extendable_checkpoint_rejects_cross_variant_resume(tmp_path: Path) -> None:
+    schedule = generate_permutation_schedule(
+        build_permutation_blocks(_metadata()), n_permutations=3, seed=2026090321
+    )
+
+    def transform(values: np.ndarray):
+        from rate.revision.eeg_gatekeeper import SignedTfceMaps
+
+        return SignedTfceMaps(values, values, values)
+
+    run_resumable_null_batches(
+        schedule=schedule,
+        statistic_for_row_map=lambda _: np.asarray([[1.0]]),
+        tfce_for_statistic=transform,
+        checkpoint_path=tmp_path / "variant.npz",
+        batch_size=1,
+        resume=False,
+        target_permutations=1,
+        checkpoint_metadata={"variant": "sensitivity_early_baseline"},
+    )
+    with pytest.raises(RevisionConfigError, match="identity changed"):
+        run_resumable_null_batches(
+            schedule=schedule,
+            statistic_for_row_map=lambda _: np.asarray([[1.0]]),
+            tfce_for_statistic=transform,
+            checkpoint_path=tmp_path / "variant.npz",
+            batch_size=1,
+            resume=True,
+            target_permutations=2,
+            checkpoint_metadata={"variant": "sensitivity_preonset_detrend"},
+        )
+
+
+def test_500_permutation_plus_one_denominator() -> None:
+    from rate.revision.eeg_gatekeeper import SignedTfceMaps
+
+    observed = SignedTfceMaps(
+        positive=np.asarray([[2.0]]),
+        negative=np.asarray([[0.0]]),
+        signed_by_observed_t=np.asarray([[2.0]]),
+    )
+    corrected = corrected_p_from_null_maxima(observed, np.ones(500))
+    assert corrected.item() == pytest.approx(1 / 501)
+
+
 def test_failed_parallel_batch_preserves_previous_checkpoint(tmp_path: Path) -> None:
     metadata = _metadata()
     schedule = generate_permutation_schedule(
@@ -613,7 +782,12 @@ def test_failed_parallel_batch_preserves_previous_checkpoint(tmp_path: Path) -> 
 
 @pytest.mark.parametrize(
     ("minimum_p", "expected"),
-    [(0.05, "provisional_pass"), (0.051, "inconclusive_boundary_zone"), (0.10, "inconclusive_boundary_zone"), (0.11, "provisional_failure")],
+    [
+        (0.05, "provisional_pass"),
+        (0.051, "inconclusive_boundary_zone"),
+        (0.10, "inconclusive_boundary_zone"),
+        (0.11, "provisional_failure"),
+    ],
 )
 def test_gate_boundaries(minimum_p: float, expected: str) -> None:
     assert gate_outcome(minimum_p) == expected

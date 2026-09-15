@@ -42,7 +42,7 @@ EXPECTED_PRODUCER_CONFIG_SHA256 = (
     "d7082225dc85c8b88b59e2d33a392efb2e8380634d4860215876752706b27759"
 )
 EXPECTED_CURRENT_CONFIG_SHA256 = (
-    "d161114bdbf28cedae7aa891d0c399fc02cfd731ed8fc01e3290bbe23e5a0594"
+    "026bab8f4550a586cfbb1bc6d058417e04796fe8b18d202607f3866364ed7b49"
 )
 EXPECTED_PRIMARY_ROWS = 4747
 EXPECTED_LAG2_ROWS = 4642
@@ -78,8 +78,7 @@ class BehaviouralPreparedData:
 
 def _json_bytes(payload: Mapping[str, Any]) -> bytes:
     return (
-        json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False)
-        + "\n"
+        json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     ).encode("utf-8")
 
 
@@ -110,7 +109,9 @@ def prepare_behavioural_data(
             f"Canonical metadata lacks behavioural columns: {missing}."
         )
     if canonical_table_hash(canonical) != EXPECTED_CANONICAL_TABLE_SHA256:
-        raise RevisionConfigError("Canonical table hash does not match the frozen input.")
+        raise RevisionConfigError(
+            "Canonical table hash does not match the frozen input."
+        )
 
     event_ids = canonical["event_id"].astype(str).tolist()
     ordered_hash = ordered_id_hash(event_ids)
@@ -153,9 +154,13 @@ def prepare_behavioural_data(
         "duration_s",
     ]
     if not np.isfinite(table[required_primary].to_numpy(dtype=float)).all():
-        raise RevisionConfigError("Primary behavioural variables contain missing/non-finite values.")
+        raise RevisionConfigError(
+            "Primary behavioural variables contain missing/non-finite values."
+        )
     if bool(table["lag2_timing_violation"].any()):
-        raise RevisionConfigError("Canonical metadata contains a lag-2 timing violation.")
+        raise RevisionConfigError(
+            "Canonical metadata contains a lag-2 timing violation."
+        )
 
     available = table["lag2_available"].astype(bool)
     if int(available.sum()) != EXPECTED_LAG2_ROWS:
@@ -165,14 +170,16 @@ def prepare_behavioural_data(
     if table.loc[available, "other_rate_lag2"].isna().any():
         raise RevisionConfigError("Available lag-2 rows contain missing lag-2 rates.")
     if table.loc[~available, "other_rate_lag2"].notna().any():
-        raise RevisionConfigError("Unavailable lag-2 rows contain populated lag-2 rates.")
+        raise RevisionConfigError(
+            "Unavailable lag-2 rows contain populated lag-2 rates."
+        )
     if not bool((table.loc[available, "lag2_offset_to_self_onset_s"] > 0).all()):
-        raise RevisionConfigError("A retained lag-2 IPU did not end strictly before self onset.")
+        raise RevisionConfigError(
+            "A retained lag-2 IPU did not end strictly before self onset."
+        )
 
     joint = table.loc[available]
-    participant_means = joint.groupby("subject_id", sort=True)[
-        "other_rate_lag2"
-    ].mean()
+    participant_means = joint.groupby("subject_id", sort=True)["other_rate_lag2"].mean()
     if len(participant_means) != EXPECTED_PARTICIPANTS:
         raise RevisionConfigError("Lag-2 sample does not retain all 30 participants.")
     grand_mean = float(participant_means.mean())
@@ -189,11 +196,15 @@ def prepare_behavioural_data(
     table["self_rate_z"] = _zscore(table["self_rate"])
     table["other_rate_within_z"] = _zscore(table["other_rate_within"])
 
-    joint_within_means = table.loc[available].groupby("subject_id", sort=True)[
-        "other_rate_lag2_within"
-    ].mean()
+    joint_within_means = (
+        table.loc[available]
+        .groupby("subject_id", sort=True)["other_rate_lag2_within"]
+        .mean()
+    )
     if float(joint_within_means.abs().max()) > 1e-12:
-        raise RevisionConfigError("Lag-2 within-participant centering failed validation.")
+        raise RevisionConfigError(
+            "Lag-2 within-participant centering failed validation."
+        )
 
     primary_ids = table["event_id"].astype(str).tolist()
     joint_ids = table.loc[available, "event_id"].astype(str).tolist()
@@ -212,8 +223,7 @@ def prepare_behavioural_data(
                 "primary_standardized_refit",
             ],
             "missingness_by_required_variable": {
-                column: int(table[column].isna().sum())
-                for column in required_primary
+                column: int(table[column].isna().sum()) for column in required_primary
             },
         },
         "joint_lag2_complete": {
@@ -263,16 +273,12 @@ def _metadata_semantics(revision: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "population": copy.deepcopy(revision["population"]),
         "events": copy.deepcopy(revision["events"]),
-        "behavioural_common_case_observations": behavioural[
-            "common_case_observations"
-        ],
+        "behavioural_common_case_observations": behavioural["common_case_observations"],
         "behavioural_centering": copy.deepcopy(behavioural["centering"]),
         "behavioural_local_specificity_metadata": {
             key: copy.deepcopy(local[key]) for key in local_keys
         },
-        "partner_overlap_controls": copy.deepcopy(
-            revision["partner_overlap_controls"]
-        ),
+        "partner_overlap_controls": copy.deepcopy(revision["partner_overlap_controls"]),
     }
 
 
@@ -381,7 +387,10 @@ def build_compatibility_proof(
     unexpected_changes = [
         path
         for path in changed_paths
-        if not any(path == allowed or path.startswith(f"{allowed}.") for allowed in allowed_prefixes)
+        if not any(
+            path == allowed or path.startswith(f"{allowed}.")
+            for allowed in allowed_prefixes
+        )
     ]
     if unexpected_changes:
         raise RevisionConfigError(

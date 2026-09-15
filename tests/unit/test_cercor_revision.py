@@ -694,4 +694,4 @@ def test_definitive_dirty_git_state_fails_closed(tmp_path: Path) -> None:
 
     assert not plan.qualifies
     assert any("dirty" in failure for failure in plan.failures)
-    assert any("backend status" in failure for failure in plan.failures)
+    assert not any("backend status" in failure for failure in plan.failures)

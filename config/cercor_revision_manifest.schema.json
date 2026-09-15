@@ -207,6 +207,75 @@
         }
       }
     },
+    "execution_control": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scientific_run_identity_independent_of_execution_target",
+        "current_target_permutations",
+        "schedule_capacity_permutations",
+        "allowed_prefix_targets",
+        "preliminary_at_500",
+        "automatic_extension_authorized",
+        "preserve_target_specific_summaries"
+      ],
+      "properties": {
+        "scientific_run_identity_independent_of_execution_target": {"const": true},
+        "current_target_permutations": {"enum": [500, 1000, 5000]},
+        "schedule_capacity_permutations": {"const": 5000},
+        "allowed_prefix_targets": {
+          "type": "array",
+          "prefixItems": [{"const": 500}, {"const": 1000}, {"const": 5000}],
+          "items": false,
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "preliminary_at_500": {"const": true},
+        "automatic_extension_authorized": {"const": false},
+        "preserve_target_specific_summaries": {"const": true}
+      }
+    },
+    "execution_target_history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "target_permutations",
+          "status",
+          "reporting_status",
+          "completed_at_utc",
+          "summary",
+          "checkpoint_completed_permutations",
+          "execution_prefix_schedule_sha256",
+          "minimum_possible_p"
+        ],
+        "properties": {
+          "target_permutations": {"enum": [500, 1000, 5000]},
+          "status": {"const": "success"},
+          "reporting_status": {"type": "string", "minLength": 1},
+          "completed_at_utc": {"type": "string", "format": "date-time"},
+          "summary": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "canonical_path", "exists", "size_bytes", "mtime_ns", "identity_method", "sha256", "identity_note"],
+            "properties": {
+              "path": {"type": "string"},
+              "canonical_path": {"type": "string"},
+              "exists": {"const": true},
+              "size_bytes": {"type": "integer", "minimum": 0},
+              "mtime_ns": {"type": "integer", "minimum": 0},
+              "identity_method": {"const": "streaming_sha256"},
+              "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "identity_note": {"type": "string"}
+            }
+          },
+          "checkpoint_completed_permutations": {"enum": [500, 1000, 5000]},
+          "execution_prefix_schedule_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "minimum_possible_p": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}
+        }
+      }
+    },
     "warnings": {"type": "array", "items": {"type": "string"}},
     "validation_results": {
       "type": "object",

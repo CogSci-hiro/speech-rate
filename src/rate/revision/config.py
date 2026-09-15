@@ -457,7 +457,16 @@ def _validate_permutations(revision: Mapping[str, Any]) -> None:
             "Inference implementation status must contain the exact per-analysis states."
         )
     if status["permutation_backend"] != "verified_ready":
-        raise RevisionConfigError("The constrained permutation backend is not verified.")
+        raise RevisionConfigError(
+            "The constrained permutation backend is not verified."
+        )
+    if (
+        status["self_rate_preprocessing_sensitivities"]
+        != "verified_ready_for_preliminary_execution"
+    ):
+        raise RevisionConfigError(
+            "Self-rate preprocessing sensitivities are not qualified for execution."
+        )
     for key in ("joint_models", "direct_contrast", "f_statistics"):
         if not str(status[key]).startswith("unqualified_"):
             raise RevisionConfigError(f"{key} must remain explicitly unqualified.")
@@ -572,7 +581,11 @@ def _validate_self_rate_eeg_inference(revision: Mapping[str, Any]) -> None:
         "eeg_models.self_rate_primary.numerical_fitting.response_scaling.apply_to_observed_and_reconstructed_permutation_responses": True,
         "eeg_models.self_rate_primary.numerical_fitting.response_scaling.source_eeg_and_event_hashes_unchanged": True,
         "eeg_models.self_rate_primary.numerical_fitting.optimizer.reml": True,
-        "eeg_models.self_rate_primary.numerical_fitting.optimizer.sequence": ["lbfgs", "bfgs", "cg"],
+        "eeg_models.self_rate_primary.numerical_fitting.optimizer.sequence": [
+            "lbfgs",
+            "bfgs",
+            "cg",
+        ],
         "eeg_models.self_rate_primary.numerical_fitting.optimizer.maxiter": 2000,
         "eeg_models.self_rate_primary.numerical_fitting.optimizer.disp": False,
         "eeg_models.self_rate_primary.numerical_fitting.optimizer.full_output": True,
@@ -585,7 +598,10 @@ def _validate_self_rate_eeg_inference(revision: Mapping[str, Any]) -> None:
         "eeg_models.self_rate_primary.numerical_fitting.diagnostics.raw_library_boundary_warning_label": "unit_dependent_absolute_covariance_threshold",
         "eeg_models.self_rate_primary.numerical_fitting.diagnostics.boundary_warning_action": "diagnostic_only",
         "eeg_models.self_rate_primary.map_representation.shape": [64, 128],
-        "eeg_models.self_rate_primary.map_representation.axis_order": ["channel", "time"],
+        "eeg_models.self_rate_primary.map_representation.axis_order": [
+            "channel",
+            "time",
+        ],
         "eeg_models.self_rate_primary.map_representation.t_units": "dimensionless",
         "eeg_models.self_rate_primary.map_representation.microvolt_display_conversion": "beta_only",
         "eeg_models.self_rate_primary.significant_components.threshold": "corrected_p <= 0.05",
@@ -829,9 +845,7 @@ def _validate_behavioural_inference_controls(revision: Mapping[str, Any]) -> Non
         "leave_one_participant_out_sign_reversal": True,
         "leave_one_participant_out_relative_coefficient_change": 0.5,
     }
-    thresholds = _value(
-        revision, "behavioural.reporting.diagnostics_detail.thresholds"
-    )
+    thresholds = _value(revision, "behavioural.reporting.diagnostics_detail.thresholds")
     if thresholds != expected_thresholds:
         raise RevisionConfigError(
             "Behavioural diagnostic thresholds differ from the prospective amendment."
