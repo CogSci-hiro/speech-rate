@@ -177,8 +177,11 @@ def build_biosemi64_adjacency(
         raise RevisionConfigError("biosemi64 edge count changed.")
     if degree_distribution != settings["expected_degree_distribution"]:
         raise RevisionConfigError("biosemi64 degree distribution changed.")
-    if n_times != EXPECTED_NEGATIVE_SAMPLES:
-        raise RevisionConfigError("Frozen temporal adjacency requires 128 samples.")
+    if n_times not in {EXPECTED_NEGATIVE_SAMPLES, 64}:
+        raise RevisionConfigError(
+            "Verified temporal adjacency requires either 128 self-onset samples "
+            "or 64 exploratory partner-offset samples."
+        )
 
     temporal = sparse.diags(
         [np.ones(n_times - 1, dtype=np.uint8)] * 2,
