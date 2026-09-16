@@ -1,0 +1,171 @@
+cercor_crossed_alignment_2026:
+  status:
+    scientific_role: "exploratory_post_primary_partner_rate_null"
+    prospective_for_this_extension: true
+    replaces_steps_7_or_8: false
+    interpretation: "two_alignments_of_the_same_participant_eeg_not_independent_replications"
+
+  base_revision:
+    config_path: "config/cercor_revision_2026.yaml"
+    configuration_sha256: "026bab8f4550a586cfbb1bc6d058417e04796fe8b18d202607f3866364ed7b49"
+    canonical_rows: 4747
+    canonical_participants: 30
+    canonical_dyads: 15
+    ordered_event_ids_sha256: "7b9693f70d9461cc5ab129e5a929835a2e4e3571abdd7b2e68ae6d64829fbdd6"
+    canonical_table_sha256: "ebf775528aa57a5450f4faf0da0f0570c8d04a9a93804e62989650cef99f3478"
+
+  cohort:
+    source: "verified_canonical_common_case"
+    filter: "latency_s > 0"
+    positive_latency_rows_before_deduplication: 3675
+    deduplication_unit:
+      - "self_participant_id"
+      - "source_recording"
+      - "selected_other_ipu_id"
+    selection_order:
+      - "smallest_positive_latency_s"
+      - "stable_self_event_id"
+    apply_deduplication_after_positive_latency_filter: true
+    expected_duplicate_anchor_groups: 15
+    expected_duplicate_affected_rows: 30
+    expected_rows_after_deduplication: 3660
+    expected_participants: 30
+    expected_dyads: 15
+    expected_ordered_event_ids_sha256: "ae88fd56a83cd52c8a20dbc9aa12da8e5a448063f2027beb4616f229fe6bef9c"
+    expected_event_id_set_sha256: "f4097f5a2f45c9b552bf412a87384630dec8452fdeed4b9ba618156cfa137389"
+    shared_identical_rows_across_alignments: true
+    prohibit_post_freeze_row_drops: true
+
+  alignments:
+    self_onset:
+      anchor_column: "self_onset_s"
+      start_s: -2.0
+      end_s: 0.0
+      half_open: true
+      sampling_hz: 64.0
+      expected_samples: 128
+      include_t_zero: false
+      source: "qualified_primary_no_epoch_correction_epochs"
+    partner_offset:
+      anchor_column: "other_offset_s"
+      start_s: -1.0
+      end_s: 0.0
+      half_open: true
+      sampling_hz: 64.0
+      expected_samples: 64
+      include_t_zero: false
+      source: "qualified_continuous_recordings"
+      boundary_interpretation: "selected_partner_ipu_boundary_not_necessarily_turn_end"
+
+  occupancy:
+    main_covariate: "self_speech_occupancy"
+    definition: "union_duration_of_all_positive_duration_self_ipus_intersecting_half_open_window_divided_by_window_duration"
+    include_rate_ineligible_ipus: true
+    include_zero_syllable_ipus: true
+    merge_overlapping_intervals: true
+    descriptive_only:
+      - "selected_partner_speech_occupancy"
+      - "any_partner_speech_occupancy"
+    sensitivity_flag: "no_annotated_self_speech_in_partner_offset_window"
+    sensitivity_rematches_events: false
+    silence_claim_prohibited: true
+
+  models:
+    full_formula: "EEG ~ self_rate + partner_rate + self_duration_s + partner_duration_s + latency + time_within_run + run + self_speech_occupancy + (1 | subject_id)"
+    reduced_formulas:
+      self_rate: "EEG ~ partner_rate + self_duration_s + partner_duration_s + latency + time_within_run + run + self_speech_occupancy + (1 | subject_id)"
+      partner_rate: "EEG ~ self_rate + self_duration_s + partner_duration_s + latency + time_within_run + run + self_speech_occupancy + (1 | subject_id)"
+    tests:
+      - alignment: "self_onset"
+        effect: "self_rate"
+      - alignment: "self_onset"
+        effect: "partner_rate"
+      - alignment: "partner_offset"
+        effect: "self_rate"
+      - alignment: "partner_offset"
+        effect: "partner_rate"
+    shared_predictor_columns:
+      self_rate: "self_rate"
+      partner_rate: "other_rate"
+      self_duration_s: "self_duration_s"
+      partner_duration_s: "other_duration_s"
+      latency: "latency_s"
+      time_within_run: "time_within_run"
+      run: "run_progression_numeric"
+    preserve_self_onset_time_within_run: true
+    scaling:
+      method: "pooled_population_z_score"
+      ddof: 0
+      population: "final_common_3660_event_cohort"
+      standardized:
+        - "self_rate"
+        - "partner_rate"
+        - "self_duration_s"
+        - "partner_duration_s"
+        - "latency"
+        - "time_within_run"
+        - "self_speech_occupancy"
+      shared_constants_across_alignments:
+        - "self_rate"
+        - "partner_rate"
+        - "self_duration_s"
+        - "partner_duration_s"
+        - "latency"
+        - "time_within_run"
+      alignment_specific_constants:
+        - "self_speech_occupancy"
+      unscaled:
+        - "run"
+      grouping_identifiers_categorical: true
+    estimand_note: "conditional_rate_effects_adjusted_for_both_exact_ipu_durations_and_not_the_separate_step_7_or_8_estimands"
+
+  inference:
+    statistic: "conditional_partial_t"
+    tail: "two_sided"
+    tfce_source: "base_revision_verified_parameters"
+    sensor_adjacency_source: "verified_biosemi64"
+    temporal_adjacency: "separate_linear_adjacency_for_each_alignment_window"
+    within_test_correction: "sensor_time_fwer_from_each_test_null"
+    family_tests: 4
+    family_correction: "p_family = min(1, 4 * p_map)"
+    report_significance_from: "p_family"
+    prohibit_cross_reduced_model_pooled_maxima: true
+    prohibit_alignment_interaction: true
+    prohibit_direct_rate_difference_contrast: true
+    prohibit_alignment_superiority_claim: true
+
+  permutation:
+    scheme: "participant_by_run_circular_residual_shifts"
+    prohibit_cross_source_recording: true
+    shared_event_schedule_across_four_tests: true
+    each_test_uses_own_reduced_fit_and_reconstructed_response: true
+    seed: 2026091601
+    capacity: 5000
+    permitted_execution_targets: [500, 1000, 5000]
+    initial_target: 500
+    initial_status: "preliminary"
+    automatic_escalation: false
+    prefix_stable: true
+    batch_size_default: 5
+    maximum_workers: 5
+
+  preprocessing:
+    variant: "primary_no_epoch_correction"
+    epoch_baseline_subtraction: false
+    epoch_detrending: false
+    response_numerical_scaling_source: "base_revision_self_rate_primary"
+    optimizer_and_acceptance_source: "base_revision_self_rate_primary"
+
+  protected_outputs:
+    analysis_name: "exploratory_crossed_alignment_eeg"
+    preparation_sample_id: "positive_latency_deduplicated_3660"
+    prohibit_overwrite: true
+    prohibit_historical_output_mutation: true
+    study_inference_not_authorized_by_preparation_command: true
+
+  limitations:
+    annotation_files_have_no_explicit_completeness_intervals: true
+    nonspeech_vocalizations_not_separately_labelled: true
+    upstream_audio_eeg_synchronization_not_independently_revalidated: true
+    no_annotated_self_speech_is_not_proven_silence: true
+
