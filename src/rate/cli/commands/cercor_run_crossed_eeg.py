@@ -166,6 +166,26 @@ def _write_diagnostics(path: Path, role: str, fitted) -> None:
     )
 
 
+def _tfce_parameters(base_config) -> dict[str, float]:
+    """Translate the frozen public TFCE names to the verified backend contract."""
+    configured = base_config.revision["inference"]["tfce"]
+    return {
+        "start": float(configured["start"]),
+        "step": float(configured["step"]),
+        "h_power": float(configured["height_power"]),
+        "e_power": float(configured["extent_power"]),
+    }
+
+
+def _configured_tfce(statistic: np.ndarray, *, adjacency, base_config):
+    """Evaluate TFCE through the real runner-to-backend interface."""
+    return signed_two_sided_tfce(
+        statistic,
+        adjacency=adjacency,
+        parameters=_tfce_parameters(base_config),
+    )
+
+
 def _ensure_output_state(outputs: Mapping[str, Path], *, resume: bool) -> None:
     existing = [str(path) for path in outputs.values() if path.exists()]
     if not resume and existing:
@@ -292,12 +312,9 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
     nuisance = [observed.column_names.index(name) for name in expected_reduced]
     if not np.array_equal(reduced.fixed_design_matrix, observed.design_matrix[:, nuisance]):
         raise RevisionConfigError("Full and reduced nuisance design rows differ.")
-    tfce_parameters = {
-        key: float(base.revision["inference"]["tfce"][key])
-        for key in ("start", "step", "height_power", "extent_power")
-    }
-    observed_tfce = signed_two_sided_tfce(
-        observed.t, adjacency=adjacency.combined, parameters=tfce_parameters
+    tfce_parameters = _tfce_parameters(base)
+    observed_tfce = _configured_tfce(
+        observed.t, adjacency=adjacency.combined, base_config=base
     )
     permutation_diagnostics: list[Mapping[str, Any]] = []
 
@@ -315,7 +332,9 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
         )
 
     def transform(values: np.ndarray):
-        return signed_two_sided_tfce(values, adjacency=adjacency.combined, parameters=tfce_parameters)
+        return _configured_tfce(
+            values, adjacency=adjacency.combined, base_config=base
+        )
 
     parallel_context = nullcontext(None)
     if int(args.permutation_workers) > 1:

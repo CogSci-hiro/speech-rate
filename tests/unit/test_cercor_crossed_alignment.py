@@ -9,8 +9,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import sparse
 
 from rate.cli.commands import cercor_prepare_crossed_eeg as prepare_cli
+from rate.cli.commands import cercor_run_crossed_eeg as run_cli
 from rate.revision.config import RevisionConfigError, load_cercor_revision_config
 from rate.revision.crossed_alignment import (
     CROSSED_CONFIG_SHA256,
@@ -150,6 +152,27 @@ def test_alignment_specific_adjacency_dimensions() -> None:
     assert offset.combined.shape == (4096, 4096)
     assert onset.audit["sensor_matrix_sha256"] == offset.audit["sensor_matrix_sha256"]
     assert onset.audit["combined_sparse_sha256"] != offset.audit["combined_sparse_sha256"]
+
+
+def test_crossed_runner_translates_frozen_tfce_names_and_executes_backend() -> None:
+    base = load_cercor_revision_config("config/cercor_revision_2026.yaml")
+    assert run_cli._tfce_parameters(base) == {
+        "start": 0.0,
+        "step": 0.2,
+        "h_power": 2.0,
+        "e_power": 0.5,
+    }
+    adjacency = sparse.diags(
+        [np.ones(5), np.ones(5)], [-1, 1], shape=(6, 6), format="csr"
+    )
+    statistic = np.asarray([[0.0, 1.2, 1.1], [-1.4, -1.3, 0.0]])
+    transformed = run_cli._configured_tfce(
+        statistic, adjacency=adjacency, base_config=base
+    )
+    assert transformed.positive[0, 1] > 0
+    assert transformed.negative[1, 0] > 0
+    assert transformed.signed_by_observed_t[0, 1] > 0
+    assert transformed.signed_by_observed_t[1, 0] < 0
 
 
 def test_checkpoint_prefix_stability_and_cross_test_rejection(tmp_path: Path) -> None:
