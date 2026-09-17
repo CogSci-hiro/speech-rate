@@ -25,6 +25,7 @@ _COMMANDS = {
     "cercor-run-partner-rate-eeg": "rate.cli.commands.cercor_run_partner_rate_eeg",
     "cercor-prepare-crossed-eeg": "rate.cli.commands.cercor_prepare_crossed_eeg",
     "cercor-run-crossed-eeg": "rate.cli.commands.cercor_run_crossed_eeg",
+    "cercor-run-partner-offset-partner-rate-eeg": "rate.cli.commands.cercor_run_partner_offset_partner_rate_eeg",
     "dataset-index": "rate.cli.commands.dataset_index",
     "build-events": "rate.cli.commands.build_events",
     "preprocess-subject": "rate.cli.commands.preprocess_subject",
