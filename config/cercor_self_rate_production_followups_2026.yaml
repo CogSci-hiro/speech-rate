@@ -1,0 +1,147 @@
+cercor_self_rate_production_followups_2026:
+  status:
+    scientific_role: "minimum_production_focused_self_rate_followups"
+    preliminary_at_500_permutations: true
+    automatic_extension_authorized: false
+    replaces_primary_step7: false
+    significance_pattern_difference_test_prohibited: true
+
+  base_revision:
+    config_path: "config/cercor_revision_2026.yaml"
+    configuration_sha256: "026bab8f4550a586cfbb1bc6d058417e04796fe8b18d202607f3866364ed7b49"
+    primary_cohort_rows: 4747
+    participants: 30
+    dyads: 15
+    ordered_event_ids_sha256: "7b9693f70d9461cc5ab129e5a929835a2e4e3571abdd7b2e68ae6d64829fbdd6"
+    canonical_table_sha256: "ebf775528aa57a5450f4faf0da0f0570c8d04a9a93804e62989650cef99f3478"
+
+  common:
+    response:
+      source: "qualified_primary_self_onset_epochs"
+      preprocessing_variant: "primary_no_epoch_correction"
+      epoch_baseline_subtraction: false
+      epoch_detrending: false
+      channels: 64
+      samples: 128
+      sampling_hz: 64.0
+      start_s: -2.0
+      end_s: 0.0
+      half_open: true
+      include_t_zero: false
+    random_effects: "(1 | subject_id)"
+    estimator_source: "verified_step7"
+    numerical_response_scaling_source: "verified_step7"
+    optimizer_and_acceptance_source: "verified_step7"
+    inference:
+      scheme: "reduced_model_conditional_residual_reconstruction_with_full_model_refit"
+      blocks: "participant_by_run_circular_shifts_without_crossing_recording_boundaries"
+      exclude_global_identity: true
+      shared_mapping_across_channel_time_features: true
+      tail: "two_sided"
+      tfce:
+        start: 0.0
+        step: 0.2
+        h_power: 2.0
+        e_power: 0.5
+      adjacency: "verified_biosemi64_64x128"
+      plus_one_p_value: true
+    scaling:
+      method: "pooled_population_z_score"
+      ddof: 0
+      run_unscaled: true
+      require_finite_positive_standard_deviations: true
+      save_constants: true
+      save_realized_design_columns: true
+    execution:
+      initial_target: 500
+      schedule_capacity: 5000
+      batch_size: 5
+      maximum_workers: 5
+      atomic_prefix_stable_checkpoint: true
+
+  analyses:
+    duration_omitted:
+      order: 1
+      role: "previously_planned_sensitivity"
+      cohort: "original_common_case_4747"
+      full_formula: "EEG ~ self_rate + latency + time_within_run + run + (1 | subject_id)"
+      reduced_formula: "EEG ~ latency + time_within_run + run + (1 | subject_id)"
+      tested_predictor: "self_rate"
+      only_change_from_primary: "omit_upcoming_self_ipu_duration_s"
+      standardized_predictors: ["self_rate", "latency", "time_within_run"]
+      scaling_constants: "fixed_original_step7_constants_for_retained_predictors"
+      seed: 2026090328
+      multiplicity: "within_map_sensor_time_fwer_only"
+      replace_primary: false
+      influence_diagnostics:
+        enabled: true
+        dyads: 15
+        operation: "leave_one_dyad_out_observed_primary_model_refits_without_permutations"
+        model: "duration_adjusted_primary_step7"
+        scaling_constants: "fixed_original_step7_constants"
+        comparison_map: "completed_definitive_primary_step7_beta_map"
+        selected_region: "previously_reported_primary_corrected_component"
+        report_magnitude_and_sign_changes: true
+        inferential_test: false
+        exclusion_or_model_selection_prohibited: true
+
+    within_between:
+      order: 2
+      role: "new_exploratory_production_test"
+      cohort: "original_common_case_4747"
+      definitions:
+        self_rate_between: "participant_mean_self_rate"
+        self_rate_within: "event_self_rate_minus_participant_mean_self_rate"
+      require_exact_reconstruction: true
+      require_within_participant_centering: true
+      full_formula: "EEG ~ self_rate_within + self_rate_between + self_duration_s + latency + time_within_run + run + (1 | subject_id)"
+      reduced_formula: "EEG ~ self_rate_between + self_duration_s + latency + time_within_run + run + (1 | subject_id)"
+      tested_predictor: "self_rate_within"
+      standardized_predictors: ["self_rate_within", "self_rate_between", "self_duration_s", "latency", "time_within_run"]
+      self_duration_source: "canonical_duration_s"
+      prohibited_terms: ["partner_rate", "occupancy", "random_slopes", "additional_covariates"]
+      seed: 2026091801
+      family: "new_production_tests_2_and_3"
+      p_family: "min(1, 2 * p_map)"
+
+    prospective_specificity:
+      order: 3
+      role: "new_exploratory_production_test"
+      cohort: "analysis_specific_complete_case_from_original_common_case"
+      previous_self_definition:
+        selection: "most_recent_rate_eligible_self_ipu_ending_strictly_before_target_self_onset"
+        boundaries: ["same_participant", "same_source_recording", "same_run", "same_task"]
+        candidate_pool: "established_rate_eligible_annotations_not_only_partner_matched_table"
+        tie_break: "stable_event_id"
+        save_selected_id_and_timestamps: true
+        prohibit_cross_recording_search: true
+      occupancy_definition:
+        window_s: [-2.0, 0.0]
+        denominator_s: 2.0
+        interval_pool: "all_positive_duration_self_ipus_including_rate_ineligible_and_zero_syllable"
+        union_overlaps_without_double_counting: true
+      definitions:
+        previous_self_rate: "selected_previous_self_syllable_count_divided_by_duration"
+        previous_self_gap_s: "target_self_onset_minus_previous_self_offset"
+        self_rate_between: "participant_mean_upcoming_self_rate_on_final_sample"
+        self_rate_within: "upcoming_self_rate_minus_participant_mean_on_final_sample"
+        previous_self_rate_between: "participant_mean_previous_self_rate_on_final_sample"
+        previous_self_rate_within: "previous_self_rate_minus_participant_mean_on_final_sample"
+      full_formula: "EEG ~ self_rate_within + self_rate_between + previous_self_rate_within + previous_self_rate_between + self_duration_s + latency + time_within_run + run + previous_self_gap_s + self_speech_occupancy + (1 | subject_id)"
+      reduced_formula: "EEG ~ self_rate_between + previous_self_rate_within + previous_self_rate_between + self_duration_s + latency + time_within_run + run + previous_self_gap_s + self_speech_occupancy + (1 | subject_id)"
+      tested_predictor: "self_rate_within"
+      standardized_predictors: ["self_rate_within", "self_rate_between", "previous_self_rate_within", "previous_self_rate_between", "self_duration_s", "latency", "time_within_run", "previous_self_gap_s", "self_speech_occupancy"]
+      gap_model: "linear_continuous"
+      prohibited_tests: ["previous_rate_effect", "upcoming_minus_previous_contrast", "alternative_lag_definitions"]
+      seed: 2026091802
+      family: "new_production_tests_2_and_3"
+      p_family: "min(1, 2 * p_map)"
+      interpretation: "bounded_joint_control_test_not_unique_history_mechanism_identification"
+
+  reporting:
+    corrected_components_are_descriptive_summaries_of_nodewise_tfce_mask: true
+    cluster_level_p_value_not_implemented: true
+    no_formal_difference_from_significance_patterns: true
+    physiological_silence_claim_prohibited: true
+    preparatory_mechanism_claim_prohibited: true
+    stop_after_three_runs_and_influence_diagnostics: true
