@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 from scipy import sparse
 
 from rate.cli.commands.cercor_run_self_rate_production_followup import (
     _configured_tfce,
+    _write_completed_manifest,
     bonferroni_two,
     finalize_maps,
 )
@@ -58,3 +61,17 @@ def test_finalize_empty_family_mask_is_valid() -> None:
     )
     assert result["nodes_p_family"] == 0
     assert result["components_p_family"] == []
+
+
+def test_completed_manifest_atomic_write_supports_long_destination_name(tmp_path) -> None:
+    # The real prospective run's final filename fits NAME_MAX, while appending the
+    # old ".complete-<pid>" suffix did not. The shared atomic writer hashes the
+    # temporary sibling name so publication remains atomic and portable.
+    manifest_path = tmp_path / ("m" * 230 + ".json")
+    manifest_path.write_text('{"lifecycle": {"complete": false}}\n')
+
+    payload = {"lifecycle": {"complete": True, "status": "success"}}
+    _write_completed_manifest(manifest_path, payload)
+
+    assert json.loads(manifest_path.read_text()) == payload
+    assert list(tmp_path.iterdir()) == [manifest_path]

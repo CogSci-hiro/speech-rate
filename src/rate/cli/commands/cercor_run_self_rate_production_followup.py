@@ -107,6 +107,11 @@ def bonferroni_two(p_map: np.ndarray) -> np.ndarray:
     return np.minimum(1.0, 2.0 * values)
 
 
+def _write_completed_manifest(path: Path, manifest: Mapping[str, Any]) -> None:
+    """Atomically publish a completed manifest with a NAME_MAX-safe temp path."""
+    write_json(path, manifest)
+
+
 def _analysis_identity(analysis: str, ordered_ids_sha256: str, rows: int) -> str:
     payload = {
         "analysis": analysis,
@@ -652,9 +657,7 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
             for name, path in outputs.items()
             if name != "manifest" and path.exists()
         ]
-        temporary = outputs["manifest"].with_name(f".{outputs['manifest'].name}.complete-{os.getpid()}")
-        temporary.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-        os.replace(temporary, outputs["manifest"])
+        _write_completed_manifest(outputs["manifest"], manifest)
         print(json.dumps({
             "status": "success",
             "run_identity": identity,
