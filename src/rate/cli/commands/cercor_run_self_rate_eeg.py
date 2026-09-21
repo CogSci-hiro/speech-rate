@@ -483,6 +483,8 @@ def _validate_execution_amendment(
             raise RevisionConfigError(
                 "An implementation-commit handoff is valid only with --resume."
             )
+        if sensitivity and getattr(args, "extension_config", None) is not None:
+            return
         if source_commit != AUTHORIZED_PARALLEL_RESUME_SOURCE_COMMIT:
             raise RevisionConfigError(
                 "Implementation-commit handoff does not match the authorized source."
@@ -950,7 +952,8 @@ def _load_or_create_manifest(
         current_commit = str(plan.git_state.commit_hash)
         if original_commit != current_commit:
             supplied_source = getattr(args, "resume_from_implementation_commit", None)
-            authorized_source = (
+            is_extension = "extension_authorization" in payload
+            authorized_source = original_commit if is_extension else (
                 AUTHORIZED_STEP8_RESUME_SOURCE_COMMIT
                 if partner_rate
                 else AUTHORIZED_PARALLEL_RESUME_SOURCE_COMMIT
@@ -967,7 +970,9 @@ def _load_or_create_manifest(
                 "authorized_source_commit": original_commit,
                 "resumed_implementation_commit": current_commit,
                 "reason": (
-                    "2026-09-14 short atomic temporary-name implementation fix"
+                    "authorized permutation-extension implementation handoff"
+                    if is_extension
+                    else "2026-09-14 short atomic temporary-name implementation fix"
                     if partner_rate
                     else "2026-09-11 controlled parallel-execution amendment"
                 ),

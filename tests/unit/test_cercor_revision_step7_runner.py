@@ -243,6 +243,40 @@ def test_sensitivity_extension_manifest_schema_accepts_authorized_lineage(
     assert resumed["lifecycle"]["complete"] is False
     assert resumed["lifecycle"]["completed_at_utc"] is None
 
+    source_commit = extension_plan.git_state.commit_hash
+    changed_plan = SimpleNamespace(
+        **{
+            **vars(extension_plan),
+            "git_state": GitState(
+                commit_hash="9" * 40,
+                branch="revision/cercor-major-2026",
+                detached=False,
+                dirty=False,
+                dirty_files=(),
+                dirty_diff_sha256=None,
+            ),
+        }
+    )
+    resumed, _ = step7_runner._load_or_create_manifest(
+        args=Namespace(
+            **{
+                **vars(args),
+                "resume": True,
+                "execution_target": 1000,
+                "resume_from_implementation_commit": source_commit,
+            }
+        ),
+        plan=changed_plan,
+        scientific=ScientificRunMetadata(permutation_count=1000),
+    )
+    assert resumed["implementation_resume_history"][-1] == {
+        "authorized_source_commit": source_commit,
+        "resumed_implementation_commit": "9" * 40,
+        "reason": "authorized permutation-extension implementation handoff",
+        "scientific_configuration_changed": False,
+        "permutation_workers": 5,
+    }
+
 
 def test_sensitivity_master_schedule_has_stable_500_and_1000_prefixes() -> None:
     metadata = pd.DataFrame(
