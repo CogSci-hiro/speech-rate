@@ -149,6 +149,84 @@ def test_sensitivity_scientific_identity_is_target_independent() -> None:
     assert "sensitivity-early-baseline" in identity
 
 
+def test_sensitivity_extension_manifest_schema_accepts_authorized_lineage(
+    tmp_path: Path,
+) -> None:
+    config = load_cercor_revision_config(FROZEN_CONFIG)
+    spec = RevisionRunSpec(
+        analysis_name="self_rate_eeg_preprocessing_sensitivity",
+        preprocessing_variant="sensitivity_early_baseline",
+        sample_id="common_case_4747_negative_time_64x128",
+        model_or_contrast_id="self_rate_partial_t_two_sided_tfce",
+        permutation_level=RunLevel.INTERMEDIATE,
+    )
+    state = GitState(
+        commit_hash="a" * 40,
+        branch="revision/cercor-major-2026",
+        detached=False,
+        dirty=False,
+        dirty_files=(),
+        dirty_diff_sha256=None,
+    )
+    parent_manifest = tmp_path / "parent.json"
+    plan = SimpleNamespace(
+        config=config,
+        spec=spec,
+        run_identity=build_run_identity(config, spec),
+        git_state=state,
+        input_identities=(),
+        output_paths=(tmp_path / "output.npz",),
+        manifest_path=parent_manifest,
+        validation_checks=("synthetic_manifest_check",),
+        failures=(),
+        warnings=(),
+    )
+    args = Namespace(
+        resume=False,
+        config=str(FROZEN_CONFIG),
+        level=RunLevel.INTERMEDIATE.value,
+        batch_size=5,
+        permutation_workers=5,
+        resume_from_implementation_commit=None,
+        preprocessing_variant="sensitivity_early_baseline",
+        execution_target=500,
+    )
+    step7_runner._load_or_create_manifest(
+        args=args,
+        plan=plan,
+        scientific=ScientificRunMetadata(permutation_count=500),
+    )
+    extension_plan = SimpleNamespace(
+        **{**vars(plan), "manifest_path": tmp_path / "extension.json"}
+    )
+    qualification = {
+        "status": "qualified",
+        "analysis": "sensitivity_early_baseline",
+        "completed_permutations": 500,
+        "schedule_sha256": "b" * 64,
+        "prefix_500_null_maxima_sha256": "c" * 64,
+        "parent_manifest": str(parent_manifest),
+        "parent_manifest_sha256": "d" * 64,
+        "parent_checkpoint": str(tmp_path / "checkpoint.npz"),
+        "historical_500_checkpoint_sha256": "e" * 64,
+        "extension_configuration_sha256": "f" * 64,
+        "historical_snapshot_inventory": str(tmp_path / "snapshot.json"),
+        "historical_snapshot_inventory_sha256": "1" * 64,
+    }
+
+    step7_runner._bootstrap_sensitivity_extension_manifest(
+        path=extension_plan.manifest_path,
+        parent_manifest=parent_manifest,
+        plan=extension_plan,
+        qualification=qualification,
+    )
+
+    payload = json.loads(extension_plan.manifest_path.read_text())
+    assert payload["execution_control"]["automatic_extension_authorized"] is True
+    assert payload["extension_authorization"]["fixed_final_target"] == 5000
+    assert payload["parent_checkpoint_lineage"] == qualification
+
+
 def test_sensitivity_master_schedule_has_stable_500_and_1000_prefixes() -> None:
     metadata = pd.DataFrame(
         [

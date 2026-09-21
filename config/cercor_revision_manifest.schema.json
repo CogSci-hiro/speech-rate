@@ -231,8 +231,68 @@
           "maxItems": 3
         },
         "preliminary_at_500": {"const": true},
-        "automatic_extension_authorized": {"const": false},
-        "preserve_target_specific_summaries": {"const": true}
+        "automatic_extension_authorized": {"type": "boolean"},
+        "preserve_target_specific_summaries": {"const": true},
+        "automatic_continue_after_1000": {"const": true},
+        "fixed_final_target_permutations": {"const": 5000}
+      }
+    },
+    "extension_authorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "configuration_path",
+        "configuration_sha256",
+        "fixed_final_target",
+        "milestone_targets",
+        "automatic_continue_after_1000",
+        "scientific_specifications_changed"
+      ],
+      "properties": {
+        "configuration_path": {"type": "string", "minLength": 1},
+        "configuration_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "fixed_final_target": {"const": 5000},
+        "milestone_targets": {
+          "type": "array",
+          "prefixItems": [{"const": 500}, {"const": 1000}, {"const": 5000}],
+          "items": false,
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "automatic_continue_after_1000": {"const": true},
+        "scientific_specifications_changed": {"const": false}
+      }
+    },
+    "parent_checkpoint_lineage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "analysis",
+        "completed_permutations",
+        "schedule_sha256",
+        "prefix_500_null_maxima_sha256",
+        "parent_manifest",
+        "parent_manifest_sha256",
+        "parent_checkpoint",
+        "historical_500_checkpoint_sha256",
+        "extension_configuration_sha256",
+        "historical_snapshot_inventory",
+        "historical_snapshot_inventory_sha256"
+      ],
+      "properties": {
+        "status": {"const": "qualified"},
+        "analysis": {"type": "string", "minLength": 1},
+        "completed_permutations": {"type": "integer", "minimum": 500, "maximum": 5000},
+        "schedule_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "prefix_500_null_maxima_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "parent_manifest": {"type": "string", "minLength": 1},
+        "parent_manifest_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "parent_checkpoint": {"type": "string", "minLength": 1},
+        "historical_500_checkpoint_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "extension_configuration_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "historical_snapshot_inventory": {"type": "string", "minLength": 1},
+        "historical_snapshot_inventory_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
       }
     },
     "execution_target_history": {
