@@ -982,7 +982,10 @@ def _load_or_create_manifest(
                 "Implementation-commit handoff was supplied without a commit change."
             )
         payload["lifecycle"]["status"] = "running"
+        payload["lifecycle"]["complete"] = False
         payload["lifecycle"]["completed_at_utc"] = None
+        if "extension_authorization" in payload:
+            payload["lifecycle"]["started_at_utc"] = utc_now()
         if sensitivity:
             payload["scientific_design"]["permutation_count"] = int(target)
             payload["execution_control"]["current_target_permutations"] = int(target)
