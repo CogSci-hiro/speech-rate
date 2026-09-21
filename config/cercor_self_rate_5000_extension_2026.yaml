@@ -1,0 +1,84 @@
+cercor_self_rate_5000_extension_2026:
+  status:
+    authorized: true
+    scientific_specifications_changed: false
+    fixed_final_target: 5000
+    milestone_targets: [500, 1000, 5000]
+    automatic_continue_after_1000: true
+    significance_based_stopping_prohibited: true
+    preserve_historical_500_artifacts: true
+    no_new_five_test_family: true
+
+  parent_configurations:
+    base_revision_sha256: "026bab8f4550a586cfbb1bc6d058417e04796fe8b18d202607f3866364ed7b49"
+    production_followups_sha256: "e40a97458840f62e1bdbefd7883e5766f184f4773407765bcde732199ca1b630"
+
+  execution:
+    order:
+      - sensitivity_early_baseline
+      - sensitivity_preonset_detrend
+      - duration_omitted
+      - within_between
+      - prospective_specificity
+    one_analysis_at_a_time: true
+    batch_size: 5
+    maximum_permutation_workers: 5
+    threads_per_worker: 1
+    atomic_checkpoints: true
+    report_progress_without_partial_scientific_statistics: true
+
+  analyses:
+    sensitivity_early_baseline:
+      seed: 2026090321
+      rows: 4747
+      schedule_sha256: "39437febcfaec9ad39e13fb3713d48c745ce8951d6db11cea707bf7140dc8a56"
+      parent_manifest_sha256: "aa7b1d1c10f0fbb5913f6a9c999592e2b53d450342e7757cb8f05694abcc34ee"
+      parent_checkpoint_sha256: "cf1bf9e7d5285ff75c88267b34bb71e9c2384ffbefb96e9462a65892d566dc0d"
+      prefix_500_null_maxima_sha256: "7fce6dc505d80b4e8f9dde8dd8df9cba623ceb538d651b1e86418661fafd83d6"
+    sensitivity_preonset_detrend:
+      seed: 2026090321
+      rows: 4747
+      schedule_sha256: "39437febcfaec9ad39e13fb3713d48c745ce8951d6db11cea707bf7140dc8a56"
+      parent_manifest_sha256: "30872dcd202a6dde5b4cddd5e362b723dc9938ebc55f6a86586fbfd722c3bf3d"
+      parent_checkpoint_sha256: "e78131c85e9ae7dfd8134e5ed320c39d1a7059ae5960b7dd484a10ff5ba135de"
+      prefix_500_null_maxima_sha256: "477e5e18b314c4032b14006b37fce9f27ab789b2ef4c8620cf65b40691cb3934"
+    duration_omitted:
+      seed: 2026090328
+      rows: 4747
+      schedule_sha256: "796b3e5650c6061a951d8aca3d405672919b033ad60d4cd91f66110774e142e9"
+      parent_manifest_sha256: "f26f6b2bac3edeaf665d4a1f3b6a81af2aa87da34c0f9c63d7070f1a29ca3932"
+      parent_checkpoint_sha256: "a71f2a87b92a129cef3674a9d0cdafe4f693ee11a30e6fa13d601468ce2ac5a8"
+      prefix_500_null_maxima_sha256: "5bc51c9854188636fb4c5bd13dd20034e86b53fb43c753e030948c493af2b029"
+    within_between:
+      seed: 2026091801
+      rows: 4747
+      schedule_sha256: "4109b24d4ad166547181ef86b5b4e6db63ee26ae89d6922f76e15e780e0891f5"
+      parent_manifest_sha256: "df74b6f3b4e1a50cd01a3878bc181fe726ac3657cf404db2e9e9f4b73fb6ac7d"
+      parent_checkpoint_sha256: "dc936294077b076559734e012feff6837a6fd32ecbe0b34e3e7561010ababeb2"
+      prefix_500_null_maxima_sha256: "aa2bbe93281f2e50392984d555ad0353f0e308171bd246870dd37a7438977246"
+    prospective_specificity:
+      seed: 2026091802
+      rows: 4657
+      schedule_sha256: "7b64819a62a67eb95d22350bdd38941ade49d32df3609c23dadbd07c6082958e"
+      parent_manifest_sha256: "07c25469eab555ff8b627f71d340485ad6fb44e3072032fa0c9932a251d186e3"
+      parent_checkpoint_sha256: "e9a32851e8d0f9940e6cd608e754168ab0da6a585a588ffd826888939f7d13b6"
+      prefix_500_null_maxima_sha256: "36a6c45b00558860d76abef4aa51f71a853aeaae157fc762520b7e29a1371102"
+
+  inference:
+    domain: "64_channels_x_128_strictly_preonset_samples_-2_le_t_lt_0"
+    schedules_and_completed_prefixes_immutable: true
+    original_families_unchanged: true
+    newer_production_family: "p_family = min(1, 2 * p_map)"
+    exploratory_status_unchanged: true
+
+  exclusions:
+    - primary_step7
+    - behavioural_models
+    - leave_one_dyad_out_refits
+    - partner_rate
+    - crossed_alignment
+    - direct_contrast
+    - nested_f
+    - variance_partition
+    - exclusion_sensitivity
+    - manuscript_figures
