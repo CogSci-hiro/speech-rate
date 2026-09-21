@@ -9,10 +9,12 @@ from scipy import sparse
 
 from rate.cli.commands.cercor_run_self_rate_production_followup import (
     _configured_tfce,
+    _run_paths,
     _write_completed_manifest,
     bonferroni_two,
     finalize_maps,
 )
+from rate.revision.config import load_cercor_revision_config
 from rate.revision.eeg_gatekeeper import SignedTfceMaps
 from rate.revision.self_rate_production_followups import load_followup_config
 
@@ -75,3 +77,18 @@ def test_completed_manifest_atomic_write_supports_long_destination_name(tmp_path
 
     assert json.loads(manifest_path.read_text()) == payload
     assert list(tmp_path.iterdir()) == [manifest_path]
+
+
+def test_extension_paths_preserve_500_outputs_and_use_short_manifest_name() -> None:
+    base = load_cercor_revision_config("config/cercor_revision_2026.yaml")
+    identity, outputs, parent_manifest = _run_paths(
+        base, "prospective_specificity", "a" * 64, 4657, target=1000
+    )
+
+    assert outputs["summary.json"].name == f"{identity}__summary_1000.json"
+    assert outputs["sensor_time_maps.npz"].name == (
+        f"{identity}__sensor_time_maps_1000.npz"
+    )
+    assert parent_manifest.name == f"{identity}__run_provenance_manifest.json"
+    assert outputs["manifest"].name.startswith("permutation-extension-5000__")
+    assert len(outputs["manifest"].name) < 80

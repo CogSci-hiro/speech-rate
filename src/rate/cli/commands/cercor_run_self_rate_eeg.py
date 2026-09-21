@@ -68,8 +68,17 @@ from rate.revision.permutation import (
 )
 from rate.revision.provenance import (
     identify_input,
+    sha256_file,
     utc_now,
     validate_manifest_payload,
+)
+from rate.revision.self_rate_permutation_extension import (
+    EXTENSION_CONFIG_PATH,
+    EXTENSION_CONFIG_SHA256,
+    extension_manifest_path,
+    load_extension_config,
+    qualify_parent_checkpoint,
+    snapshot_historical_run,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -179,6 +188,7 @@ def add_subparser(subparsers) -> ArgumentParser:
         choices=SENSITIVITY_TARGETS,
         help="Extendable sensitivity prefix target; required only for sensitivities.",
     )
+    parser.add_argument("--extension-config", default=str(EXTENSION_CONFIG_PATH))
     parser.add_argument(
         "--level", choices=[level.value for level in RunLevel], default="intermediate"
     )
@@ -240,6 +250,17 @@ def _sensitivity_output_names(target: int) -> tuple[str, ...]:
         ),
         f"self_rate_gatekeeper_summary_{target}.json",
     )
+
+
+def _target_specific_sensitivity_plan(plan, output_names: tuple[str, ...], target: int):
+    """Keep completed milestone maps immutable while sharing the live checkpoint."""
+    if target == 500:
+        return plan
+    paths = list(plan.output_paths)
+    index = output_names.index("self_rate_sensor_time_maps.npz")
+    original = paths[index]
+    paths[index] = original.with_name(f"{original.stem}_{target}{original.suffix}")
+    return replace(plan, output_paths=tuple(paths))
 
 
 def _validate_sensitivity_producer(
@@ -412,11 +433,11 @@ def _step7_stage(revision_config, level: RunLevel) -> Mapping[str, Any]:
 def _reporting_status(level: RunLevel, *, sensitivity_target: int | None = None) -> str:
     """Keep intermediate reporting provisional and label definitive output final."""
     if sensitivity_target is not None:
-        return (
-            "preliminary_priority_guiding_not_manuscript_final"
-            if sensitivity_target == 500
-            else f"sensitivity_extension_{sensitivity_target}_policy_not_predecided"
-        )
+        return {
+            500: "preliminary_priority_guiding_not_manuscript_final",
+            1000: "authorized_extension_reporting_milestone_not_stopping_gate",
+            5000: "authorized_extension_final_5000_permutations",
+        }[sensitivity_target]
     if level is RunLevel.INTERMEDIATE:
         return "intermediate_provisional_not_manuscript_final"
     if level is RunLevel.DEFINITIVE:
@@ -790,6 +811,48 @@ def _write_manifest(path: Path, payload: Mapping[str, Any]) -> None:
     )
 
 
+def _bootstrap_sensitivity_extension_manifest(
+    *,
+    path: Path,
+    parent_manifest: Path,
+    plan,
+    qualification: Mapping[str, Any],
+) -> None:
+    """Create an extension lifecycle without reopening the successful 500 manifest."""
+    if path.exists():
+        return
+    payload = json.loads(parent_manifest.read_text(encoding="utf-8"))
+    payload["git"] = plan.git_state.as_dict()
+    payload["lifecycle"] = {
+        **payload["lifecycle"],
+        "status": "success",
+        "complete": True,
+    }
+    payload["extension_authorization"] = {
+        "configuration_path": str(EXTENSION_CONFIG_PATH),
+        "configuration_sha256": EXTENSION_CONFIG_SHA256,
+        "fixed_final_target": 5000,
+        "milestone_targets": [500, 1000, 5000],
+        "automatic_continue_after_1000": True,
+        "scientific_specifications_changed": False,
+    }
+    payload.setdefault("execution_control", {}).update(
+        {
+            "allowed_prefix_targets": [500, 1000, 5000],
+            "automatic_extension_authorized": True,
+            "automatic_continue_after_1000": True,
+            "fixed_final_target_permutations": 5000,
+            "preserve_target_specific_summaries": True,
+        }
+    )
+    payload["parent_checkpoint_lineage"] = dict(qualification)
+    payload["warnings"] = [
+        *payload.get("warnings", []),
+        "The successful 500-permutation manifest remains immutable; this separate manifest owns the authorized extension lifecycle.",
+    ]
+    _write_manifest(path, payload)
+
+
 def _write_feature_diagnostics(
     path: Path,
     *,
@@ -1127,6 +1190,27 @@ def run_rate_eeg_gatekeeper(
         _validate_execution_amendment(
             args, level, partner_rate=partner_rate, sensitivity=sensitivity
         )
+        extension = (
+            load_extension_config(args.extension_config)
+            if sensitivity and int(sensitivity_target) > 500
+            else None
+        )
+        if extension is not None and (
+            extension["parent_configurations"]["base_revision_sha256"]
+            != revision_config.config_hash
+        ):
+            raise RevisionConfigError(
+                "Extension authorization does not match the base revision configuration."
+            )
+        if extension is not None:
+            frozen_extension = extension["analyses"][preprocessing_variant]
+            if (
+                int(frozen_extension["seed"]) != SENSITIVITY_SCHEDULE_SEED
+                or int(frozen_extension["rows"]) != 4747
+            ):
+                raise RevisionConfigError(
+                    "Preprocessing extension seed or cohort authorization changed."
+                )
         stage = _step7_stage(revision_config, level)
         output_names = (
             PARTNER_OUTPUT_NAMES
@@ -1258,6 +1342,8 @@ def run_rate_eeg_gatekeeper(
         ]
         if step7_compatibility is not None:
             input_paths.append(Path(step7_compatibility["manifest_path"]))
+        if extension is not None:
+            input_paths.append(Path(args.extension_config))
         spec = RevisionRunSpec(
             analysis_name=(
                 "partner_rate_eeg_gatekeeper"
@@ -1295,6 +1381,25 @@ def run_rate_eeg_gatekeeper(
                 require_permutation_backend=level is not RunLevel.DEFINITIVE,
             )
         )
+        if extension is not None:
+            historical_manifest_path = plan.manifest_path
+            plan = _target_specific_sensitivity_plan(
+                plan, output_names, int(sensitivity_target)
+            )
+            plan = replace(
+                plan,
+                manifest_path=extension_manifest_path(historical_manifest_path),
+            )
+            extension_outputs = _output_mapping(plan.output_paths, output_names)
+            extension_qualification = qualify_parent_checkpoint(
+                analysis=preprocessing_variant,
+                extension=extension,
+                parent_manifest=historical_manifest_path,
+                checkpoint=extension_outputs["self_rate_permutation_checkpoint.npz"],
+            )
+        else:
+            historical_manifest_path = None
+            extension_qualification = None
         if level is RunLevel.DEFINITIVE:
             plan = replace(
                 plan,
@@ -1355,6 +1460,8 @@ def run_rate_eeg_gatekeeper(
             ),
             "execution_requires_explicit_execute_study": True,
         }
+        if extension_qualification is not None:
+            display["extension_qualification"] = extension_qualification
         if args.dry_run or not args.execute_study:
             print(json.dumps(display, indent=2, sort_keys=True))
             return 0 if plan.qualifies else 1
@@ -1404,6 +1511,29 @@ def run_rate_eeg_gatekeeper(
             random_seed=seed,
             sensor_adjacency_identity=str(adjacency.audit["sensor_matrix_sha256"]),
         )
+        if extension_qualification is not None:
+            run_root = historical_manifest_path.parent.parent
+            snapshot_historical_run(
+                run_root=run_root,
+                analysis=preprocessing_variant,
+                parent_manifest=historical_manifest_path,
+            )
+            snapshot_inventory = (
+                run_root / "historical_targets" / "500" / "snapshot_inventory.json"
+            )
+            extension_lineage = {
+                **extension_qualification,
+                "historical_snapshot_inventory": str(snapshot_inventory),
+                "historical_snapshot_inventory_sha256": sha256_file(
+                    snapshot_inventory
+                ),
+            }
+            _bootstrap_sensitivity_extension_manifest(
+                path=plan.manifest_path,
+                parent_manifest=historical_manifest_path,
+                plan=plan,
+                qualification=extension_lineage,
+            )
         manifest_payload, manifest_started = _load_or_create_manifest(
             args=args,
             plan=plan,
@@ -1620,6 +1750,15 @@ def run_rate_eeg_gatekeeper(
                 target_permutations=execution_target,
                 checkpoint_metadata=checkpoint_metadata,
             )
+        if extension_qualification is not None:
+            completed_extension_qualification = qualify_parent_checkpoint(
+                analysis=preprocessing_variant,
+                extension=extension,
+                parent_manifest=historical_manifest_path,
+                checkpoint=outputs[f"{output_prefix}_permutation_checkpoint.npz"],
+            )
+        else:
+            completed_extension_qualification = None
         corrected_p = corrected_p_from_null_maxima(observed_tfce, null_maxima)
         signed_tfce = observed_tfce.signed_by_observed_t
         components = summarize_significant_components(
@@ -1653,7 +1792,7 @@ def run_rate_eeg_gatekeeper(
             "schedule_capacity_permutations": schedule_capacity,
             "stage_is_preliminary": bool(sensitivity_target == 500),
             "stage_does_not_inherit_intermediate_gate_thresholds": bool(sensitivity),
-            "automatic_extension_authorized": False,
+            "automatic_extension_authorized": bool(extension is not None),
             "configuration_sha256": revision_config.config_hash,
             "git_commit": plan.git_state.commit_hash,
             "full_formula": primary["full_formula"],
@@ -1715,6 +1854,12 @@ def run_rate_eeg_gatekeeper(
         if sensitivity:
             summary["producer_qualification"] = compatibility["producer_qualification"]
             summary["checkpoint_identity"] = checkpoint_metadata
+            if completed_extension_qualification is not None:
+                summary["extension_qualification"] = (
+                    completed_extension_qualification
+                )
+                summary["automatic_continue_after_1000"] = True
+                summary["fixed_final_target_permutations"] = 5000
         if partner_rate:
             outcome = summary["gate_outcome"]
             recommendation_key = (

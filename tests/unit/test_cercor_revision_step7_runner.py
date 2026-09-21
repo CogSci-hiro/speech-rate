@@ -105,6 +105,12 @@ def test_sensitivity_routing_target_and_preliminary_label() -> None:
     assert step7_runner._sensitivity_output_names(500)[-1] == (
         "self_rate_gatekeeper_summary_500.json"
     )
+    assert step7_runner._reporting_status(
+        RunLevel.INTERMEDIATE, sensitivity_target=1000
+    ) == "authorized_extension_reporting_milestone_not_stopping_gate"
+    assert step7_runner._reporting_status(
+        RunLevel.INTERMEDIATE, sensitivity_target=5000
+    ) == "authorized_extension_final_5000_permutations"
 
 
 def test_sensitivity_target_is_required_and_primary_rejects_target() -> None:

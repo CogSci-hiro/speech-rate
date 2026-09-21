@@ -50,6 +50,14 @@ from rate.revision.permutation import (
     save_schedule_bundle,
 )
 from rate.revision.provenance import capture_git_state, sha256_file, utc_now
+from rate.revision.self_rate_permutation_extension import (
+    EXTENSION_CONFIG_PATH,
+    EXTENSION_CONFIG_SHA256,
+    extension_manifest_path,
+    load_extension_config,
+    qualify_parent_checkpoint,
+    snapshot_historical_run,
+)
 from rate.revision.self_rate_production_followups import (
     CONFIG_PATH,
     CONFIG_SHA256,
@@ -82,12 +90,13 @@ PRIMARY_SUMMARY_NAME = f"{STEP7_DEFINITIVE_RUN_ID}__self_rate_gatekeeper_summary
 def add_subparser(subparsers) -> ArgumentParser:
     parser = subparsers.add_parser(
         "cercor-run-self-rate-production-followup",
-        help="Run one frozen 500-permutation self-rate production follow-up.",
+        help="Run or extend one frozen self-rate production follow-up.",
     )
     parser.add_argument("--config", default=str(CONFIG_PATH))
     parser.add_argument("--base-config", default="config/cercor_revision_2026.yaml")
     parser.add_argument("--analysis", choices=ANALYSES, required=True)
-    parser.add_argument("--target", type=int, choices=(500,), default=500)
+    parser.add_argument("--target", type=int, choices=(500, 1000, 5000), default=500)
+    parser.add_argument("--extension-config", default=str(EXTENSION_CONFIG_PATH))
     parser.add_argument("--batch-size", type=int, choices=(5,), default=5)
     parser.add_argument("--permutation-workers", type=int, choices=range(1, 6), default=1)
     parser.add_argument("--resume", action="store_true")
@@ -130,7 +139,9 @@ def _analysis_identity(analysis: str, ordered_ids_sha256: str, rows: int) -> str
     )
 
 
-def _run_paths(base, analysis: str, ordered_ids_sha256: str, rows: int) -> tuple[str, dict[str, Path]]:
+def _run_paths(
+    base, analysis: str, ordered_ids_sha256: str, rows: int, target: int = 500
+) -> tuple[str, dict[str, Path], Path]:
     identity = _analysis_identity(analysis, ordered_ids_sha256, rows)
     root = RevisionOutputGuard.from_config(base).resolve_relative(
         Path("intermediate") / identity, must_not_exist=False
@@ -138,8 +149,17 @@ def _run_paths(base, analysis: str, ordered_ids_sha256: str, rows: int) -> tuple
     outputs = {
         name: root / "outputs" / f"{identity}__{name}" for name in OUTPUT_NAMES
     }
-    outputs["manifest"] = root / "manifests" / f"{identity}__run_provenance_manifest.json"
-    return identity, outputs
+    parent_manifest = root / "manifests" / f"{identity}__run_provenance_manifest.json"
+    if target > 500:
+        for name in ("sensor_time_maps.npz", "summary.json"):
+            path = outputs[name]
+            outputs[name] = path.with_name(
+                f"{path.stem}_{target}{path.suffix}"
+            )
+        outputs["manifest"] = extension_manifest_path(parent_manifest)
+    else:
+        outputs["manifest"] = parent_manifest
+    return identity, outputs, parent_manifest
 
 
 def _preparation_manifest(base_config: str) -> tuple[Mapping[str, Any], dict[str, Path]]:
@@ -248,6 +268,68 @@ def _ensure_output_state(outputs: Mapping[str, Path], *, resume: bool) -> None:
         raise RevisionConfigError("Resume requires the protected permutation checkpoint.")
 
 
+def _load_or_bootstrap_extension_manifest(
+    *,
+    path: Path,
+    parent_manifest: Path,
+    identity: str,
+    target: int,
+    git,
+    qualification: Mapping[str, Any],
+) -> dict[str, Any]:
+    if path.exists():
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    else:
+        manifest = json.loads(parent_manifest.read_text(encoding="utf-8"))
+        root = parent_manifest.parent.parent
+        parent_summary = root / "outputs" / f"{identity}__summary.json"
+        parent_maps = root / "outputs" / f"{identity}__sensor_time_maps.npz"
+        manifest["git"] = git.as_dict()
+        manifest["extension_authorization"] = {
+            "configuration_path": str(EXTENSION_CONFIG_PATH),
+            "configuration_sha256": EXTENSION_CONFIG_SHA256,
+            "fixed_final_target": 5000,
+            "milestone_targets": [500, 1000, 5000],
+            "automatic_continue_after_1000": True,
+            "scientific_specifications_changed": False,
+        }
+        manifest["parent_checkpoint_lineage"] = dict(qualification)
+        manifest["execution_target_history"] = [
+            {
+                "target_permutations": 500,
+                "status": "success",
+                "summary": str(parent_summary),
+                "summary_sha256": sha256_file(parent_summary),
+                "maps": str(parent_maps),
+                "maps_sha256": sha256_file(parent_maps),
+                "prefix_500_null_maxima_sha256": qualification[
+                    "prefix_500_null_maxima_sha256"
+                ],
+            }
+        ]
+        manifest["warnings"] = [
+            "The successful 500-permutation manifest remains immutable; this separate manifest owns the authorized extension lifecycle."
+        ]
+    completed_targets = [
+        int(item["target_permutations"])
+        for item in manifest.get("execution_target_history", [])
+        if item.get("status") == "success"
+    ]
+    if completed_targets and target <= max(completed_targets):
+        raise RevisionConfigError("Extension target is not larger than the completed milestone.")
+    manifest["git"] = git.as_dict()
+    manifest["target"] = target
+    manifest["lifecycle"] = {
+        "status": "running",
+        "complete": False,
+        "started_at_utc": utc_now(),
+        "completed_at_utc": None,
+    }
+    manifest.pop("failure", None)
+    write_json(path, manifest)
+    return manifest
+
+
 def _pearson(left: np.ndarray, right: np.ndarray) -> float | None:
     x, y = np.asarray(left, dtype=float).ravel(), np.asarray(right, dtype=float).ravel()
     if x.size < 2 or np.std(x) == 0.0 or np.std(y) == 0.0:
@@ -344,6 +426,18 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
     started = time.monotonic()
     spec = load_followup_config(args.config)
     base = load_cercor_revision_config(args.base_config)
+    extension = (
+        load_extension_config(args.extension_config) if int(args.target) > 500 else None
+    )
+    if extension is not None:
+        parents = extension["parent_configurations"]
+        if (
+            parents["base_revision_sha256"] != base.config_hash
+            or parents["production_followups_sha256"] != CONFIG_SHA256
+        ):
+            raise RevisionConfigError(
+                "Extension authorization does not match the frozen parent configurations."
+            )
     analysis_spec = spec["analyses"][args.analysis]
     prepared_manifest, prepared = _preparation_manifest(args.base_config)
     inputs = default_input_paths(args.base_config)
@@ -358,9 +452,30 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
     metadata, design_audit = _metadata_for_analysis(
         args.analysis, canonical=canonical, base=base, prepared=prepared
     )
+    if extension is not None:
+        frozen_extension = extension["analyses"][args.analysis]
+        if (
+            int(frozen_extension["seed"]) != int(analysis_spec["seed"])
+            or int(frozen_extension["rows"]) != len(metadata)
+        ):
+            raise RevisionConfigError(
+                "Production extension seed or cohort authorization changed."
+            )
     ordered_hash = ordered_id_hash(metadata["event_id"].astype(str))
-    identity, outputs = _run_paths(base, args.analysis, ordered_hash, len(metadata))
+    identity, outputs, parent_manifest = _run_paths(
+        base, args.analysis, ordered_hash, len(metadata), int(args.target)
+    )
     _ensure_output_state(outputs, resume=bool(args.resume))
+    extension_qualification = (
+        qualify_parent_checkpoint(
+            analysis=args.analysis,
+            extension=extension,
+            parent_manifest=parent_manifest,
+            checkpoint=outputs["permutation_checkpoint.npz"],
+        )
+        if extension is not None
+        else None
+    )
     channels = tuple(str(value) for value in compatibility["channels"])
     adjacency = build_biosemi64_adjacency(channels, n_times=128, config=base)
     blocks = build_permutation_blocks(
@@ -385,7 +500,7 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
         "full_formula": analysis_spec["full_formula"],
         "reduced_formula": analysis_spec["reduced_formula"],
         "tested_predictor": analysis_spec["tested_predictor"],
-        "target": 500,
+        "target": int(args.target),
         "schedule_capacity": 5000,
         "seed": int(analysis_spec["seed"]),
         "schedule_sha256": schedule.schedule_sha256,
@@ -397,6 +512,11 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
         "design_audit": design_audit,
         "upstream_compatibility": compatibility,
     }
+    if extension_qualification is not None:
+        plan["extension_qualification"] = extension_qualification
+        plan["extension_configuration_sha256"] = EXTENSION_CONFIG_SHA256
+        plan["automatic_continue_after_1000"] = True
+        plan["fixed_final_target"] = 5000
     if args.dry_run or not args.execute_study:
         print(json.dumps(plan, indent=2, sort_keys=True))
         return 0
@@ -405,7 +525,37 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
         raise RevisionConfigError("Study execution requires the clean revision branch.")
     outputs["manifest"].parent.mkdir(parents=True, exist_ok=True)
     outputs["compatibility.json"].parent.mkdir(parents=True, exist_ok=True)
-    if not args.resume:
+    if extension_qualification is not None:
+        run_root = parent_manifest.parent.parent
+        snapshot_historical_run(
+            run_root=run_root,
+            analysis=args.analysis,
+            parent_manifest=parent_manifest,
+        )
+        snapshot_inventory = (
+            run_root / "historical_targets" / "500" / "snapshot_inventory.json"
+        )
+        extension_lineage = {
+            **extension_qualification,
+            "historical_snapshot_inventory": str(snapshot_inventory),
+            "historical_snapshot_inventory_sha256": sha256_file(snapshot_inventory),
+        }
+        _load_or_bootstrap_extension_manifest(
+            path=outputs["manifest"],
+            parent_manifest=parent_manifest,
+            identity=identity,
+            target=int(args.target),
+            git=git,
+            qualification=extension_lineage,
+        )
+        schedule = load_schedule_bundle(
+            schedule_path=outputs["permutation_schedule.npz"],
+            metadata_path=outputs["permutation_schedule_metadata.json"],
+            metadata=metadata,
+        )
+        if schedule.schedule_sha256 != plan["schedule_sha256"]:
+            raise RevisionConfigError("Resume schedule changed.")
+    elif not args.resume:
         write_json(outputs["manifest"], {
             **plan,
             "git": git.as_dict(),
@@ -561,9 +711,18 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
                 resume=bool(args.resume),
                 before_checkpoint=save_diagnostics,
                 batch_evaluator=batch_evaluator,
-                target_permutations=500,
+                target_permutations=int(args.target),
                 checkpoint_metadata=checkpoint_identity,
             )
+        if extension_qualification is not None:
+            completed_extension_qualification = qualify_parent_checkpoint(
+                analysis=args.analysis,
+                extension=extension,
+                parent_manifest=parent_manifest,
+                checkpoint=outputs["permutation_checkpoint.npz"],
+            )
+        else:
+            completed_extension_qualification = None
         finalized = finalize_maps(
             analysis=args.analysis,
             t_map=observed.t,
@@ -587,28 +746,46 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
         )
         influence: Mapping[str, Any] | None = None
         if args.analysis == "duration_omitted":
-            primary_root = (
-                Path(base.revision["paths"]["revised_output_root"])
-                / "definitive"
-                / STEP7_DEFINITIVE_RUN_ID
-            )
-            influence = _run_influence_diagnostics(
-                base=base,
-                canonical=canonical,
-                response=response_full,
-                primary_root=primary_root,
-                numerical=numerical,
-            )
-            write_json(outputs["influence_diagnostics.json"], influence)
+            if int(args.target) > 500:
+                influence_path = (
+                    parent_manifest.parent.parent
+                    / "outputs"
+                    / f"{identity}__influence_diagnostics.json"
+                )
+                if not influence_path.is_file():
+                    raise RevisionConfigError(
+                        "Completed leave-one-dyad-out diagnostics are missing."
+                    )
+                influence = json.loads(influence_path.read_text(encoding="utf-8"))
+            else:
+                primary_root = (
+                    Path(base.revision["paths"]["revised_output_root"])
+                    / "definitive"
+                    / STEP7_DEFINITIVE_RUN_ID
+                )
+                influence = _run_influence_diagnostics(
+                    base=base,
+                    canonical=canonical,
+                    response=response_full,
+                    primary_root=primary_root,
+                    numerical=numerical,
+                )
+                write_json(outputs["influence_diagnostics.json"], influence)
         summary = {
             **plan,
             "status": "success",
             "study_eeg_loaded": True,
-            "reporting_status": "preliminary_500_permutations",
+            "reporting_status": {
+                500: "preliminary_500_permutations",
+                1000: "authorized_extension_reporting_milestone_not_stopping_gate",
+                5000: "authorized_extension_final_5000_permutations",
+            }[int(args.target)],
             "completed_permutations": len(maxima),
             "schedule_algorithm": SCHEDULE_ALGORITHM,
             "schedule_prefix_sha256": generate_permutation_schedule(
-                blocks, n_permutations=500, seed=int(analysis_spec["seed"])
+                blocks,
+                n_permutations=int(args.target),
+                seed=int(analysis_spec["seed"]),
             ).schedule_sha256,
             "time_vector_sha256": time_hash,
             "map_hashes": {
@@ -644,19 +821,61 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
                 "manuscript_figures",
             ],
         }
+        if completed_extension_qualification is not None:
+            summary["extension_qualification"] = completed_extension_qualification
+            summary["automatic_continue_after_1000"] = True
+            summary["fixed_final_target_permutations"] = 5000
         write_json(outputs["summary.json"], summary)
         manifest = json.loads(outputs["manifest"].read_text())
+        manifest["status"] = "success"
         manifest["lifecycle"] |= {
             "status": "success",
             "complete": True,
             "completed_at_utc": utc_now(),
         }
+        manifest.pop("failure", None)
         manifest["runtime_seconds"] = time.monotonic() - started
-        manifest["outputs"] = [
+        current_outputs = [
             {"path": str(path), "sha256": sha256_file(path), "size_bytes": path.stat().st_size}
             for name, path in outputs.items()
             if name != "manifest" and path.exists()
         ]
+        if completed_extension_qualification is not None:
+            merged_outputs = {
+                str(item["path"]): item for item in manifest.get("outputs", [])
+            }
+            merged_outputs.update({str(item["path"]): item for item in current_outputs})
+            manifest["outputs"] = [
+                merged_outputs[path] for path in sorted(merged_outputs)
+            ]
+            history = manifest.setdefault("execution_target_history", [])
+            if any(
+                int(item.get("target_permutations", -1)) == int(args.target)
+                for item in history
+            ):
+                raise RevisionConfigError(
+                    "Extension target already has a preserved successful summary."
+                )
+            history.append(
+                {
+                    "target_permutations": int(args.target),
+                    "status": "success",
+                    "completed_at_utc": utc_now(),
+                    "summary": str(outputs["summary.json"]),
+                    "summary_sha256": sha256_file(outputs["summary.json"]),
+                    "maps": str(outputs["sensor_time_maps.npz"]),
+                    "maps_sha256": sha256_file(outputs["sensor_time_maps.npz"]),
+                    "schedule_prefix_sha256": summary["schedule_prefix_sha256"],
+                    "checkpoint_completed_permutations": len(maxima),
+                    "prefix_500_null_maxima_sha256": (
+                        completed_extension_qualification[
+                            "prefix_500_null_maxima_sha256"
+                        ]
+                    ),
+                }
+            )
+        else:
+            manifest["outputs"] = current_outputs
         _write_completed_manifest(outputs["manifest"], manifest)
         print(json.dumps({
             "status": "success",
