@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Mapping, Sequence
 
 import matplotlib
 import numpy as np
@@ -179,6 +179,274 @@ def _contiguous_true_spans(mask: np.ndarray, time_array: np.ndarray) -> list[tup
     if start_index is not None:
         spans.append((float(time_array[start_index]) - half_step, float(time_array[-1]) + half_step))
     return spans
+
+
+def _isolated_true_indices(mask: np.ndarray) -> np.ndarray:
+    """Return true samples that have no true neighbour on either side."""
+    boolean_mask = np.asarray(mask, dtype=bool)
+    if boolean_mask.ndim != 1:
+        raise ValueError("mask must be a 1D boolean array")
+    previous = np.r_[False, boolean_mask[:-1]]
+    following = np.r_[boolean_mask[1:], False]
+    return np.flatnonzero(boolean_mask & ~previous & ~following)
+
+
+def plot_tfce_coefficient_joint(
+    coefficient_map_uv: np.ndarray,
+    *,
+    times: np.ndarray,
+    channel_names: Sequence[str],
+    significance_mask: np.ndarray,
+    joint_times: Sequence[float],
+    output_stem: Path,
+    title: str = "Self-rate coefficients (64 channels)",
+    formats: Sequence[str] = ("png", "pdf"),
+    dpi: int = 300,
+    montage: str = "biosemi64",
+    cmap: str = "RdBu_r",
+    vlim_uv: float | None = None,
+    thin_line_width: float = 0.65,
+    significant_line_width: float = 2.4,
+    isolated_marker_size: float = 3.0,
+    reference_color: str = "#6B7280",
+    mask_params: Mapping[str, Any] | None = None,
+) -> tuple[list[Path], dict[str, Any]]:
+    """Render an MNE joint plot of coefficients with sample-specific TFCE emphasis.
+
+    ``coefficient_map_uv`` is already in display units. It is converted back to
+    volts only for the MNE container so MNE's EEG scaling reproduces the input
+    values on the butterfly axis and topographies.
+    """
+    os.environ.setdefault("NUMBA_DISABLE_JIT", "1")
+    os.environ.setdefault("MNE_DONTWRITE_HOME", "true")
+    import mne
+
+    coefficient_array = np.asarray(coefficient_map_uv, dtype=float)
+    time_array = np.asarray(times, dtype=float)
+    significance_array = np.asarray(significance_mask, dtype=bool)
+    selected_times = np.asarray(joint_times, dtype=float)
+    channel_list = [str(name) for name in channel_names]
+    if coefficient_array.ndim != 2:
+        raise ValueError("coefficient_map_uv must have shape (n_channels, n_times)")
+    if coefficient_array.shape != significance_array.shape:
+        raise ValueError("significance_mask must match coefficient_map_uv")
+    if coefficient_array.shape != (len(channel_list), time_array.size):
+        raise ValueError("coefficient map axes must match channel_names and times")
+    if not np.isfinite(coefficient_array).all():
+        raise ValueError("coefficient_map_uv contains non-finite values")
+    if selected_times.ndim != 1 or selected_times.size == 0:
+        raise ValueError("joint_times must be a non-empty one-dimensional sequence")
+    if len(set(channel_list)) != len(channel_list):
+        raise ValueError("channel_names must be unique")
+
+    selected_indices = np.asarray(
+        [int(np.argmin(np.abs(time_array - value))) for value in selected_times],
+        dtype=int,
+    )
+    if not np.allclose(
+        time_array[selected_indices], selected_times, rtol=0.0, atol=1e-12
+    ):
+        raise ValueError("joint_times must be exact samples in times")
+    if vlim_uv is None:
+        vlim_uv = float(np.max(np.abs(coefficient_array[:, selected_indices])))
+    if not np.isfinite(vlim_uv) or float(vlim_uv) <= 0.0:
+        raise ValueError("vlim_uv must be a finite positive value")
+
+    info = mne.create_info(
+        channel_list,
+        sfreq=_infer_sfreq(time_array),
+        ch_types=["eeg"] * len(channel_list),
+    )
+    info.set_montage(montage, on_missing="raise")
+    positions = np.asarray([channel["loc"][:3] for channel in info["chs"]], dtype=float)
+    if not np.isfinite(positions).all() or np.unique(positions, axis=0).shape[0] != len(
+        channel_list
+    ):
+        raise ValueError(f"Montage {montage!r} does not provide unique finite positions")
+
+    evoked = mne.EvokedArray(
+        coefficient_array * 1e-6,
+        info,
+        tmin=float(time_array[0]),
+        nave=1,
+        comment="self-rate coefficient",
+        verbose=False,
+    )
+    resolved_mask_params = {
+        "marker": "o",
+        "markerfacecolor": "0.6",
+        "markeredgecolor": "0.6",
+        "markeredgewidth": 0.0,
+        "markersize": 8.0,
+    }
+    if mask_params:
+        resolved_mask_params.update(dict(mask_params))
+    topomap_args: dict[str, Any] = {
+        "contours": 6,
+        "cmap": cmap,
+        "vlim": (-float(vlim_uv), float(vlim_uv)),
+        "mask": significance_array,
+        "mask_params": resolved_mask_params,
+        "sensors": False,
+    }
+    with mne.utils.use_log_level("ERROR"):
+        figure = evoked.plot_joint(
+            times=selected_times,
+            title=title,
+            show=False,
+            ts_args={"spatial_colors": True, "gfp": False},
+            topomap_args=topomap_args,
+        )
+
+    butterfly_axes = [
+        axis
+        for axis in figure.axes
+        if sum(
+            len(np.asarray(line.get_xdata())) == time_array.size
+            for line in axis.lines
+        )
+        == len(channel_list)
+    ]
+    if len(butterfly_axes) != 1:
+        plt.close(figure)
+        raise RuntimeError(
+            f"Expected one MNE butterfly axis, found {len(butterfly_axes)}"
+        )
+    butterfly_axis = butterfly_axes[0]
+    base_lines = [
+        line
+        for line in butterfly_axis.lines
+        if len(np.asarray(line.get_xdata())) == time_array.size
+    ]
+    displayed = np.vstack([np.asarray(line.get_ydata(), dtype=float) for line in base_lines])
+    maximum_scaling_error = float(np.max(np.abs(displayed - coefficient_array)))
+    if not np.allclose(displayed, coefficient_array, rtol=1e-10, atol=1e-12):
+        plt.close(figure)
+        raise RuntimeError(
+            "MNE display scaling changed the converted coefficients: "
+            f"maximum absolute error={maximum_scaling_error:.3g} µV per syllable/s"
+        )
+
+    isolated_count = 0
+    overlay_points = 0
+    for channel_index, base_line in enumerate(base_lines):
+        base_line.set_linewidth(float(thin_line_width))
+        base_line.set_alpha(0.92)
+        base_line.set_zorder(2)
+        channel_mask = significance_array[channel_index]
+        if not np.any(channel_mask):
+            continue
+        color = base_line.get_color()
+        masked_values = np.ma.masked_where(
+            ~channel_mask, coefficient_array[channel_index]
+        )
+        butterfly_axis.plot(
+            time_array,
+            masked_values,
+            color=color,
+            linewidth=float(significant_line_width),
+            alpha=1.0,
+            solid_capstyle="round",
+            zorder=4,
+        )
+        overlay_points += int(channel_mask.sum())
+        isolated_indices = _isolated_true_indices(channel_mask)
+        isolated_count += int(isolated_indices.size)
+        if isolated_indices.size:
+            butterfly_axis.plot(
+                time_array[isolated_indices],
+                coefficient_array[channel_index, isolated_indices],
+                linestyle="none",
+                marker="o",
+                markersize=float(isolated_marker_size),
+                markeredgewidth=0.0,
+                color=color,
+                zorder=5,
+            )
+
+    butterfly_axis.axhline(
+        0.0,
+        color=reference_color,
+        linewidth=0.9,
+        alpha=0.85,
+        zorder=1,
+    )
+    butterfly_axis.axvline(
+        0.0,
+        color=reference_color,
+        linewidth=1.1,
+        alpha=0.95,
+        zorder=3,
+    )
+    butterfly_axis.set_xlim(float(time_array[0]), 0.0)
+    butterfly_axis.set_xlabel("Time from self-speech onset (s)")
+    butterfly_axis.set_ylabel("Coefficient (µV per syllable/s)")
+    for text_artist in tuple(butterfly_axis.texts):
+        if "N" in text_artist.get_text() and "ave" in text_artist.get_text():
+            text_artist.remove()
+
+    topomap_axes = [axis for axis in figure.axes if axis.images]
+    if len(topomap_axes) != selected_times.size:
+        plt.close(figure)
+        raise RuntimeError(
+            f"Expected {selected_times.size} topomap axes, found {len(topomap_axes)}"
+        )
+    marker_counts: list[int] = []
+    for axis, selected_time, time_index in zip(
+        topomap_axes, selected_times, selected_indices, strict=True
+    ):
+        axis.set_title(f"{selected_time:.6f} s")
+        marker_lines = [line for line in axis.lines if line.get_marker() == "o"]
+        observed_marker_count = int(
+            sum(len(np.asarray(line.get_xdata())) for line in marker_lines)
+        )
+        expected_marker_count = int(significance_array[:, time_index].sum())
+        if observed_marker_count != expected_marker_count:
+            plt.close(figure)
+            raise RuntimeError(
+                "MNE topomap marker count differs from the selected-time significance "
+                f"mask at {selected_time:.6f} s: observed={observed_marker_count}, "
+                f"expected={expected_marker_count}"
+            )
+        marker_counts.append(observed_marker_count)
+
+    colorbar_axes = [
+        axis
+        for axis in figure.axes
+        if any(isinstance(collection, QuadMesh) for collection in axis.collections)
+    ]
+    if len(colorbar_axes) != 1:
+        plt.close(figure)
+        raise RuntimeError(f"Expected one shared colorbar, found {len(colorbar_axes)}")
+    colorbar_axes[0].set_ylabel("Coefficient\n(µV per syllable/s)")
+
+    _ensure_visible_topomap_contours(figure)
+    _remove_spatial_colors_inset_axis(figure, n_times=time_array.size)
+    output_stem.parent.mkdir(parents=True, exist_ok=True)
+    written_paths: list[Path] = []
+    for fmt in formats:
+        output_path = output_stem.with_suffix(f".{fmt}")
+        if output_path.exists():
+            plt.close(figure)
+            raise FileExistsError(f"Refusing to overwrite figure output: {output_path}")
+        _normalise_invalid_collection_linestyles(figure)
+        figure.savefig(output_path, dpi=dpi, bbox_inches="tight")
+        written_paths.append(output_path)
+    plt.close(figure)
+
+    diagnostics = {
+        "mne_container_input_units": "volts",
+        "mne_automatic_eeg_display_units": "microvolts",
+        "maximum_display_scaling_error_uv_per_syllable_per_second": maximum_scaling_error,
+        "base_trace_count": len(base_lines),
+        "base_trace_samples_each": int(time_array.size),
+        "significant_overlay_node_count": overlay_points,
+        "isolated_significant_sample_markers": isolated_count,
+        "topomap_marker_counts": marker_counts,
+        "topomap_count": len(topomap_axes),
+        "shared_colorbar_count": len(colorbar_axes),
+    }
+    return written_paths, diagnostics
 
 
 def plot_joint_model_weights(

@@ -135,6 +135,14 @@ viz:
           model_name: "other_rate_effect"
           effect_name: "other_rate"
           topomap_times_s: [-0.7, -0.5]
+    figure_2_self_rate:
+      significance_threshold: 0.05
+      requested_topomap_times_s: [-0.900, -0.650, -0.422]
+      montage: "biosemi64"
+      topomap_cmap: "RdBu_r"
+      thin_line_width: 0.65
+      significant_line_width: 2.4
+      isolated_marker_size: 3.0
     lmeeeg_nested_supplement:
       significance_threshold: 0.05
       figures:

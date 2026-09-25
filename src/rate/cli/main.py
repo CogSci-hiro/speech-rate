@@ -22,6 +22,7 @@ _COMMANDS = {
     "cercor-validate-permutations": "rate.cli.commands.cercor_validate_permutations",
     "cercor-run-behavioural": "rate.cli.commands.cercor_run_behavioural",
     "cercor-figure-1-behavioural": "rate.cli.commands.cercor_figure_1_behavioural",
+    "cercor-figure-2-self-rate": "rate.cli.commands.cercor_figure_2_self_rate",
     "cercor-run-self-rate-eeg": "rate.cli.commands.cercor_run_self_rate_eeg",
     "cercor-run-partner-rate-eeg": "rate.cli.commands.cercor_run_partner_rate_eeg",
     "cercor-prepare-crossed-eeg": "rate.cli.commands.cercor_prepare_crossed_eeg",
