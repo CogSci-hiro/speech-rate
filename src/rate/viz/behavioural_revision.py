@@ -202,6 +202,82 @@ def _subject_summary(dataframe: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def _legacy_style_identity(
+    *,
+    legacy_plot_data_path: Path,
+    subject_summary: pd.DataFrame,
+    min_trials_per_subject: int,
+    theme: Mapping[str, Any],
+) -> tuple[dict[str, tuple[float, float, float]], dict[str, Any]]:
+    legacy = pd.read_csv(legacy_plot_data_path)
+    _require_columns(
+        legacy,
+        ["subject_id", "dyad_id", "self_rate"],
+        source_path=legacy_plot_data_path,
+    )
+    legacy = legacy.dropna(subset=["subject_id", "dyad_id", "self_rate"]).copy()
+    counts = legacy.groupby("subject_id").size()
+    retained = counts[counts >= min_trials_per_subject].index
+    legacy = legacy[legacy["subject_id"].isin(retained)].copy()
+    legacy_summary = (
+        legacy.groupby("subject_id", as_index=False)
+        .agg(dyad_id=("dyad_id", "first"))
+        .sort_values(["dyad_id", "subject_id"])
+        .reset_index(drop=True)
+    )
+    legacy_subject_dyad = dict(
+        zip(
+            legacy_summary["subject_id"].astype(str),
+            legacy_summary["dyad_id"].astype(str),
+            strict=True,
+        )
+    )
+    current_subject_dyad = dict(
+        zip(
+            subject_summary["subject_id"].astype(str),
+            subject_summary["dyad_id"].astype(str),
+            strict=True,
+        )
+    )
+    missing_subjects = sorted(set(current_subject_dyad).difference(legacy_subject_dyad))
+    changed_links = {
+        subject: {
+            "legacy_dyad": legacy_subject_dyad.get(subject),
+            "current_dyad": dyad,
+        }
+        for subject, dyad in current_subject_dyad.items()
+        if legacy_subject_dyad.get(subject) != dyad
+    }
+    if missing_subjects or changed_links:
+        raise ValueError(
+            "Primary participant/dyad identities do not preserve the legacy plot: "
+            f"missing={missing_subjects}, changed={changed_links}."
+        )
+    retained_legacy_order = [
+        subject
+        for subject in legacy_summary["subject_id"].astype(str)
+        if subject in current_subject_dyad
+    ]
+    current_order = subject_summary["subject_id"].astype(str).tolist()
+    if retained_legacy_order != current_order:
+        raise ValueError("Retained participant ordering differs from the legacy behavioural plot.")
+
+    legacy_dyads = legacy_summary["dyad_id"].astype(str).drop_duplicates().tolist()
+    full_palette = _build_dyad_palette(legacy_dyads, theme_config=theme)
+    current_dyads = subject_summary["dyad_id"].astype(str).drop_duplicates().tolist()
+    dyad_to_color = {dyad: full_palette[dyad] for dyad in current_dyads}
+    return dyad_to_color, {
+        "legacy_subject_count": int(len(legacy_summary)),
+        "legacy_dyad_count": int(len(legacy_dyads)),
+        "legacy_dyad_order": legacy_dyads,
+        "retained_subject_order_matches": True,
+        "retained_subject_dyad_links_match": True,
+        "retained_dyad_colors_from_full_legacy_palette": True,
+        "excluded_legacy_subjects": sorted(set(legacy_subject_dyad).difference(current_subject_dyad)),
+        "excluded_legacy_dyads": sorted(set(legacy_dyads).difference(current_dyads)),
+    }
+
+
 def _plot_population_prediction(
     *,
     ax: plt.Axes,
@@ -325,6 +401,7 @@ def build_revised_behavioural_figure(
     coefficients_path: Path,
     confidence_intervals_path: Path,
     likelihood_ratio_tests_path: Path,
+    legacy_plot_data_path: Path,
     output_dir: Path,
     repository_root: Path,
     figure_config: Mapping[str, Any] | None = None,
@@ -411,7 +488,12 @@ def build_revised_behavioural_figure(
 
     subject_summary = _subject_summary(data)
     valid_dyads = subject_summary["dyad_id"].astype(str).drop_duplicates().tolist()
-    dyad_to_color = _build_dyad_palette(valid_dyads, theme_config=theme)
+    dyad_to_color, legacy_style = _legacy_style_identity(
+        legacy_plot_data_path=legacy_plot_data_path,
+        subject_summary=subject_summary,
+        min_trials_per_subject=int(figure_config.get("min_trials_per_subject", 5)),
+        theme=theme,
+    )
     subject_summary["dyad_color"] = subject_summary["dyad_id"].astype(str).map(
         {dyad: to_hex(color) for dyad, color in dyad_to_color.items()}
     )
@@ -523,6 +605,7 @@ def build_revised_behavioural_figure(
         coefficients_path,
         confidence_intervals_path,
         likelihood_ratio_tests_path,
+        legacy_plot_data_path,
         source_manifest_path,
     ]
     metadata = {
@@ -549,6 +632,7 @@ def build_revised_behavioural_figure(
             "ordered_subject_ids": subject_summary["subject_id"].astype(str).tolist(),
             "ordered_dyads": valid_dyads,
             "dyad_colors": {dyad: to_hex(color) for dyad, color in dyad_to_color.items()},
+            "legacy_style_identity": legacy_style,
         },
         "panel_c": {
             "source": str(prediction_source_path),
@@ -610,6 +694,7 @@ def build_revised_behavioural_figure(
             "panel_c_observed_support": "passed",
             "panel_d_saved_coefficients_and_profile_intervals": "passed",
             "participant_and_dyad_counts": "passed",
+            "retained_participant_order_dyad_links_and_colors": "passed",
             "direct_adjacent_vs_lag2_test_performed": False,
         },
     }

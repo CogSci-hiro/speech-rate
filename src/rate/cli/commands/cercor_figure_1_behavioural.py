@@ -42,6 +42,7 @@ def add_subparser(subparsers) -> ArgumentParser:
     parser.add_argument("--confidence-intervals")
     parser.add_argument("--likelihood-ratio-tests")
     parser.add_argument("--source-manifest")
+    parser.add_argument("--legacy-plot-data")
     parser.add_argument("--output-dir")
     return parser
 
@@ -71,6 +72,10 @@ def _source_paths(revision_root: Path) -> dict[str, Path]:
         "confidence_intervals": Path(f"{prefix}__behavioural_confidence_intervals.csv"),
         "likelihood_ratio_tests": Path(f"{prefix}__behavioural_likelihood_ratio_tests.csv"),
         "source_manifest": run_dir / "manifests" / f"{SOURCE_RUN_ID}__run_provenance_manifest.json",
+        "legacy_plot_data": revision_root.parent
+        / "stats"
+        / "behavioural_residuals"
+        / "trialwise_residuals.csv",
     }
 
 
@@ -176,6 +181,7 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
         coefficients_path=source_paths["coefficients"],
         confidence_intervals_path=source_paths["confidence_intervals"],
         likelihood_ratio_tests_path=source_paths["likelihood_ratio_tests"],
+        legacy_plot_data_path=source_paths["legacy_plot_data"],
         output_dir=output_dir,
         repository_root=repository_root,
         figure_config=speech_rate,

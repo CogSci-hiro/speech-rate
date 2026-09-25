@@ -7,8 +7,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib.colors import to_hex
 
 from rate.revision.metadata import event_id_set_hash, ordered_id_hash
+from rate.viz.behavioural import _build_dyad_palette
 from rate.viz.behavioural_revision import (
     build_revised_behavioural_figure,
     validate_authoritative_behavioural_sample,
@@ -49,6 +51,16 @@ def test_validate_authoritative_behavioural_sample_rejects_row_loss() -> None:
 def test_build_revised_behavioural_figure_writes_sources_and_manifest(tmp_path: Path) -> None:
     analysis_path = tmp_path / "analysis.csv"
     _analysis_table().to_csv(analysis_path, index=False)
+    legacy_path = tmp_path / "legacy_plot_data.csv"
+    legacy = _analysis_table()[["subject_id", "dyad_id", "self_rate"]]
+    legacy_extras = pd.DataFrame(
+        {
+            "subject_id": np.repeat(["sub-031", "sub-032", "sub-033", "sub-034"], 5),
+            "dyad_id": np.repeat(["dyad-016", "dyad-016", "dyad-017", "dyad-017"], 5),
+            "self_rate": np.linspace(4.0, 6.0, 20),
+        }
+    )
+    pd.concat([legacy, legacy_extras], ignore_index=True).to_csv(legacy_path, index=False)
 
     x = np.linspace(-2.0, 3.0, 20)
     prediction_path = tmp_path / "figure_1_panel_c_population_prediction.csv"
@@ -174,6 +186,7 @@ def test_build_revised_behavioural_figure_writes_sources_and_manifest(tmp_path: 
         coefficients_path=coefficients_path,
         confidence_intervals_path=confidence_intervals_path,
         likelihood_ratio_tests_path=likelihood_ratio_tests_path,
+        legacy_plot_data_path=legacy_path,
         output_dir=output_dir,
         repository_root=Path.cwd(),
         figure_config={"font_scale": 0.5, "histogram_bins": 30, "random_seed": 42},
@@ -187,3 +200,14 @@ def test_build_revised_behavioural_figure_writes_sources_and_manifest(tmp_path: 
     assert (output_dir / "figure_1_panel_b_participant_medians.csv").exists()
     assert (output_dir / "behavioural_figure_1_metadata.json").exists()
     assert Path(manifest["manifest_path"]).exists()
+    metadata = json.loads(
+        (output_dir / "behavioural_figure_1_metadata.json").read_text(encoding="utf-8")
+    )
+    style_identity = metadata["panel_b"]["legacy_style_identity"]
+    assert style_identity["legacy_dyad_count"] == 17
+    expected_palette = _build_dyad_palette(
+        [f"dyad-{value:03d}" for value in range(1, 18)]
+    )
+    assert metadata["panel_b"]["dyad_colors"]["dyad-001"] == to_hex(
+        expected_palette["dyad-001"]
+    )
