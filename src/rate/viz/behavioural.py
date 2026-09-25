@@ -257,6 +257,8 @@ def _plot_subject_median_rainplot(
     dot_alpha: float,
     rng: np.random.Generator,
     font_scale: float,
+    title: str = "B. Subject median\nspeech rates",
+    xlabel: str = "Median self speech rate",
 ) -> None:
     kde_height = max(dot_spread_y * 4.0, 0.32)
     rain_offset = max(dot_spread_y * 1.6, 0.18)
@@ -330,8 +332,8 @@ def _plot_subject_median_rainplot(
             zorder=4,
         )
 
-    ax.set_title("B. Subject median\nspeech rates", fontsize=_scaled_fontsize(11, font_scale))
-    ax.set_xlabel("Median self speech rate", fontsize=_scaled_fontsize(10, font_scale))
+    ax.set_title(title, fontsize=_scaled_fontsize(11, font_scale))
+    ax.set_xlabel(xlabel, fontsize=_scaled_fontsize(10, font_scale))
     ax.set_ylabel("")
     ax.set_yticks([])
     ax.tick_params(axis="both", labelsize=_scaled_fontsize(8, font_scale))
