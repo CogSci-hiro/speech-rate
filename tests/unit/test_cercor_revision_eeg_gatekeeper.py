@@ -703,6 +703,53 @@ def test_extendable_checkpoint_matches_uninterrupted_prefix_run(tmp_path: Path) 
         assert checkpoint["null_maxima"].shape == (6,)
 
 
+def test_completed_checkpoint_can_report_an_authorized_prefix(tmp_path: Path) -> None:
+    schedule = generate_permutation_schedule(
+        build_permutation_blocks(_metadata()), n_permutations=6, seed=2026090321
+    )
+
+    def statistic(row_map: np.ndarray) -> np.ndarray:
+        return np.asarray([[float(np.dot(np.arange(len(row_map)) + 1, row_map))]])
+
+    def transform(values: np.ndarray):
+        from rate.revision.eeg_gatekeeper import SignedTfceMaps
+
+        scalar = abs(float(values.item()))
+        return SignedTfceMaps(
+            positive=np.asarray([[scalar]]),
+            negative=np.asarray([[scalar / 2]]),
+            signed_by_observed_t=np.asarray([[scalar]]),
+        )
+
+    checkpoint = tmp_path / "completed-prefix.npz"
+    complete = run_resumable_null_batches(
+        schedule=schedule,
+        statistic_for_row_map=statistic,
+        tfce_for_statistic=transform,
+        checkpoint_path=checkpoint,
+        batch_size=2,
+        resume=False,
+        target_permutations=6,
+        checkpoint_metadata={"variant": "sensitivity_preonset_detrend"},
+    )
+    prefix = run_resumable_null_batches(
+        schedule=schedule,
+        statistic_for_row_map=statistic,
+        tfce_for_statistic=transform,
+        checkpoint_path=checkpoint,
+        batch_size=2,
+        resume=True,
+        target_permutations=4,
+        checkpoint_metadata={"variant": "sensitivity_preonset_detrend"},
+        allow_completed_prefix_report=True,
+    )
+
+    np.testing.assert_array_equal(prefix, complete[:4])
+    with np.load(checkpoint, allow_pickle=False) as stored:
+        assert int(stored["completed_permutations"].item()) == 6
+        np.testing.assert_array_equal(stored["null_maxima"], complete)
+
+
 def test_extendable_checkpoint_rejects_cross_variant_resume(tmp_path: Path) -> None:
     schedule = generate_permutation_schedule(
         build_permutation_blocks(_metadata()), n_permutations=3, seed=2026090321

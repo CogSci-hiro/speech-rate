@@ -1067,6 +1067,7 @@ def run_resumable_null_batches(
     batch_evaluator: Callable[[int, np.ndarray], np.ndarray] | None = None,
     target_permutations: int | None = None,
     checkpoint_metadata: Mapping[str, Any] | None = None,
+    allow_completed_prefix_report: bool = False,
 ) -> np.ndarray:
     """Accumulate null maxima in index order and atomically checkpoint each batch.
 
@@ -1116,7 +1117,7 @@ def run_resumable_null_batches(
             )
         if completed < 0 or completed > schedule.n_permutations:
             raise RevisionConfigError("Checkpoint completion count is invalid.")
-        if completed > target:
+        if completed > target and not allow_completed_prefix_report:
             raise RevisionConfigError(
                 "Execution target cannot regress below checkpoint completion."
             )
@@ -1168,7 +1169,7 @@ def run_resumable_null_batches(
         raise RevisionConfigError(
             "Completed null checkpoint contains non-finite maxima."
         )
-    if np.isfinite(maxima[target:]).any():
+    if not allow_completed_prefix_report and np.isfinite(maxima[target:]).any():
         raise RevisionConfigError(
             "Checkpoint contains maxima beyond the execution target."
         )

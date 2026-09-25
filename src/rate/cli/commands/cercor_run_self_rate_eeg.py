@@ -1757,6 +1757,9 @@ def run_rate_eeg_gatekeeper(
                 batch_evaluator=batch_evaluator,
                 target_permutations=execution_target,
                 checkpoint_metadata=checkpoint_metadata,
+                allow_completed_prefix_report=bool(
+                    extension is not None and execution_target == 1000
+                ),
             )
         if extension_qualification is not None:
             completed_extension_qualification = qualify_parent_checkpoint(
