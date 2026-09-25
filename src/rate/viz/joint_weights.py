@@ -15,6 +15,7 @@ matplotlib.use("Agg")
 from matplotlib import pyplot as plt
 from matplotlib.collections import Collection, LineCollection, PathCollection, QuadMesh
 from matplotlib.contour import QuadContourSet
+from matplotlib.patches import ConnectionPatch
 
 
 def _infer_sfreq(times: np.ndarray) -> float:
@@ -191,6 +192,46 @@ def _isolated_true_indices(mask: np.ndarray) -> np.ndarray:
     return np.flatnonzero(boolean_mask & ~previous & ~following)
 
 
+def _simplify_joint_connectors(
+    figure,
+    *,
+    butterfly_axis,
+    selected_times: np.ndarray,
+    color: str,
+    line_width: float,
+    alpha: float,
+) -> dict[str, int]:
+    """Remove in-axis time lines while retaining MNE's external map links."""
+    removed_vertical_lines = 0
+    for line in tuple(butterfly_axis.lines):
+        xdata = np.asarray(line.get_xdata(), dtype=float)
+        ydata = np.asarray(line.get_ydata(), dtype=float)
+        if xdata.size != 2 or ydata.size != 2:
+            continue
+        if not np.allclose(xdata, xdata[0], rtol=0.0, atol=1e-12):
+            continue
+        if not np.any(np.isclose(xdata[0], selected_times, rtol=0.0, atol=1e-12)):
+            continue
+        if not np.allclose(ydata, [0.0, 1.0], rtol=0.0, atol=1e-12):
+            continue
+        line.remove()
+        removed_vertical_lines += 1
+
+    external_connectors = [
+        artist for artist in figure.artists if isinstance(artist, ConnectionPatch)
+    ]
+    for connector in external_connectors:
+        connector.set_color(color)
+        connector.set_linewidth(float(line_width))
+        connector.set_alpha(float(alpha))
+        connector.set_zorder(0)
+        connector.set_clip_on(False)
+    return {
+        "removed_vertical_connector_count": removed_vertical_lines,
+        "external_connector_count": len(external_connectors),
+    }
+
+
 def plot_tfce_coefficient_joint(
     coefficient_map_uv: np.ndarray,
     *,
@@ -206,8 +247,13 @@ def plot_tfce_coefficient_joint(
     cmap: str = "RdBu_r",
     vlim_uv: float | None = None,
     thin_line_width: float = 0.65,
-    significant_line_width: float = 2.4,
+    background_trace_alpha: float = 0.25,
+    significant_line_width: float = 1.5,
     isolated_marker_size: float = 3.0,
+    topomap_contours: int = 3,
+    connector_color: str = "#B8BDC5",
+    connector_line_width: float = 0.8,
+    connector_alpha: float = 0.8,
     reference_color: str = "#6B7280",
     mask_params: Mapping[str, Any] | None = None,
 ) -> tuple[list[Path], dict[str, Any]]:
@@ -251,6 +297,10 @@ def plot_tfce_coefficient_joint(
         vlim_uv = float(np.max(np.abs(coefficient_array[:, selected_indices])))
     if not np.isfinite(vlim_uv) or float(vlim_uv) <= 0.0:
         raise ValueError("vlim_uv must be a finite positive value")
+    if not 0.0 <= float(background_trace_alpha) <= 1.0:
+        raise ValueError("background_trace_alpha must be between zero and one")
+    if int(topomap_contours) < 0:
+        raise ValueError("topomap_contours must be non-negative")
 
     info = mne.create_info(
         channel_list,
@@ -274,15 +324,15 @@ def plot_tfce_coefficient_joint(
     )
     resolved_mask_params = {
         "marker": "o",
-        "markerfacecolor": "0.6",
-        "markeredgecolor": "0.6",
-        "markeredgewidth": 0.0,
-        "markersize": 8.0,
+        "markerfacecolor": "none",
+        "markeredgecolor": "#111827",
+        "markeredgewidth": 1.0,
+        "markersize": 6.0,
     }
     if mask_params:
         resolved_mask_params.update(dict(mask_params))
     topomap_args: dict[str, Any] = {
-        "contours": 6,
+        "contours": int(topomap_contours),
         "cmap": cmap,
         "vlim": (-float(vlim_uv), float(vlim_uv)),
         "mask": significance_array,
@@ -327,11 +377,29 @@ def plot_tfce_coefficient_joint(
             f"maximum absolute error={maximum_scaling_error:.3g} µV per syllable/s"
         )
 
+    connector_diagnostics = _simplify_joint_connectors(
+        figure,
+        butterfly_axis=butterfly_axis,
+        selected_times=selected_times,
+        color=connector_color,
+        line_width=connector_line_width,
+        alpha=connector_alpha,
+    )
+    if connector_diagnostics != {
+        "removed_vertical_connector_count": int(selected_times.size),
+        "external_connector_count": int(selected_times.size),
+    }:
+        plt.close(figure)
+        raise RuntimeError(
+            "Unexpected MNE joint-plot connector structure: "
+            f"{connector_diagnostics}"
+        )
+
     isolated_count = 0
     overlay_points = 0
     for channel_index, base_line in enumerate(base_lines):
         base_line.set_linewidth(float(thin_line_width))
-        base_line.set_alpha(0.92)
+        base_line.set_alpha(float(background_trace_alpha))
         base_line.set_zorder(2)
         channel_mask = significance_array[channel_index]
         if not np.any(channel_mask):
@@ -381,6 +449,17 @@ def plot_tfce_coefficient_joint(
     butterfly_axis.set_xlim(float(time_array[0]), 0.0)
     butterfly_axis.set_xlabel("Time from self-speech onset (s)")
     butterfly_axis.set_ylabel("Coefficient (µV per syllable/s)")
+    coefficient_data_range = [
+        float(np.min(coefficient_array)),
+        float(np.max(coefficient_array)),
+    ]
+    butterfly_y_limits = [float(value) for value in butterfly_axis.get_ylim()]
+    if (
+        butterfly_y_limits[0] > coefficient_data_range[0]
+        or butterfly_y_limits[1] < coefficient_data_range[1]
+    ):
+        plt.close(figure)
+        raise RuntimeError("Butterfly y-limits clip one or more coefficient traces")
     for text_artist in tuple(butterfly_axis.texts):
         if "N" in text_artist.get_text() and "ave" in text_artist.get_text():
             text_artist.remove()
@@ -395,7 +474,7 @@ def plot_tfce_coefficient_joint(
     for axis, selected_time, time_index in zip(
         topomap_axes, selected_times, selected_indices, strict=True
     ):
-        axis.set_title(f"{selected_time:.6f} s")
+        axis.set_title(f"{selected_time:.3f} s")
         marker_lines = [line for line in axis.lines if line.get_marker() == "o"]
         observed_marker_count = int(
             sum(len(np.asarray(line.get_xdata())) for line in marker_lines)
@@ -410,6 +489,25 @@ def plot_tfce_coefficient_joint(
             )
         marker_counts.append(observed_marker_count)
 
+    contour_levels = []
+    for axis in topomap_axes:
+        contour_sets = [
+            collection
+            for collection in axis.collections
+            if isinstance(collection, QuadContourSet)
+        ]
+        if len(contour_sets) != 1:
+            plt.close(figure)
+            raise RuntimeError(
+                f"Expected one contour set per topomap, found {len(contour_sets)}"
+            )
+        contour_levels.append(
+            [float(value) for value in np.asarray(contour_sets[0].levels)]
+        )
+    if any(levels != contour_levels[0] for levels in contour_levels[1:]):
+        plt.close(figure)
+        raise RuntimeError("Topographies do not share common contour levels")
+
     colorbar_axes = [
         axis
         for axis in figure.axes
@@ -418,6 +516,11 @@ def plot_tfce_coefficient_joint(
     if len(colorbar_axes) != 1:
         plt.close(figure)
         raise RuntimeError(f"Expected one shared colorbar, found {len(colorbar_axes)}")
+    colorbar_ticks = [-float(vlim_uv), 0.0, float(vlim_uv)]
+    colorbar_axes[0].set_yticks(colorbar_ticks)
+    colorbar_axes[0].set_yticklabels(
+        [f"{colorbar_ticks[0]:.2f}", "0", f"{colorbar_ticks[2]:.2f}"]
+    )
     colorbar_axes[0].set_ylabel("Coefficient\n(µV per syllable/s)")
 
     _ensure_visible_topomap_contours(figure)
@@ -440,11 +543,40 @@ def plot_tfce_coefficient_joint(
         "maximum_display_scaling_error_uv_per_syllable_per_second": maximum_scaling_error,
         "base_trace_count": len(base_lines),
         "base_trace_samples_each": int(time_array.size),
+        "background_trace_alpha": float(background_trace_alpha),
+        "background_trace_line_width": float(thin_line_width),
+        "coefficient_data_range_uv_per_syllable_per_second": coefficient_data_range,
+        "butterfly_y_limits_uv_per_syllable_per_second": butterfly_y_limits,
+        "coefficient_data_range_fully_visible": True,
+        "significant_trace_alpha": 1.0,
+        "significant_trace_line_width": float(significant_line_width),
+        "highlight_to_background_width_ratio": float(
+            significant_line_width / thin_line_width
+        ),
         "significant_overlay_node_count": overlay_points,
         "isolated_significant_sample_markers": isolated_count,
         "topomap_marker_counts": marker_counts,
+        "topomap_marker_style": {
+            "marker": str(resolved_mask_params["marker"]),
+            "markerfacecolor": str(resolved_mask_params["markerfacecolor"]),
+            "markeredgecolor": str(resolved_mask_params["markeredgecolor"]),
+            "markeredgewidth_requested": float(
+                resolved_mask_params["markeredgewidth"]
+            ),
+            "markersize_requested": float(resolved_mask_params["markersize"]),
+        },
+        "topomap_contour_levels_uv_per_syllable_per_second": contour_levels[0],
         "topomap_count": len(topomap_axes),
         "shared_colorbar_count": len(colorbar_axes),
+        "shared_colorbar_ticks_uv_per_syllable_per_second": colorbar_ticks,
+        "connectors": {
+            **connector_diagnostics,
+            "color": connector_color,
+            "line_width": float(connector_line_width),
+            "alpha": float(connector_alpha),
+            "zorder": 0,
+            "target": "selected time at upper butterfly-axis boundary",
+        },
     }
     return written_paths, diagnostics
 

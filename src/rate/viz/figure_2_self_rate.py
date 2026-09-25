@@ -88,6 +88,57 @@ def select_nearest_time_indices(
     return indices
 
 
+def _compare_previous_plotting_arrays(
+    *,
+    previous_path: Path,
+    coefficient_uv: np.ndarray,
+    beta_v: np.ndarray,
+    corrected_p: np.ndarray,
+    partial_t: np.ndarray,
+    significance_mask: np.ndarray,
+    times_s: np.ndarray,
+    channel_names: Sequence[str],
+    selected_indices: np.ndarray,
+    selected_times_s: np.ndarray,
+) -> dict[str, Any]:
+    """Require exact numerical identity with the preceding Figure 2 export."""
+    with np.load(previous_path, allow_pickle=False) as archive:
+        previous = {name: np.asarray(archive[name]) for name in archive.files}
+    expected = {
+        "coefficient_uv_per_syllable_per_second": np.asarray(
+            coefficient_uv, dtype=float
+        ),
+        "saved_beta_v_per_pooled_sd": np.asarray(beta_v, dtype=float),
+        "corrected_p": np.asarray(corrected_p, dtype=float),
+        "partial_t": np.asarray(partial_t, dtype=float),
+        "significance_mask": np.asarray(significance_mask, dtype=bool),
+        "times_s": np.asarray(times_s, dtype=float),
+        "channel_names": np.asarray(channel_names, dtype="U"),
+        "selected_topomap_indices": np.asarray(selected_indices, dtype=int),
+        "selected_topomap_times_s": np.asarray(selected_times_s, dtype=float),
+    }
+    missing = sorted(set(expected).difference(previous))
+    if missing:
+        raise ValueError(f"Previous Figure 2 plotting archive lacks arrays: {missing}")
+    comparisons = {
+        name: bool(np.array_equal(previous[name], values))
+        for name, values in expected.items()
+    }
+    mismatches = sorted(name for name, equal in comparisons.items() if not equal)
+    if mismatches:
+        raise ValueError(
+            "Presentation-only revision differs numerically from the previous Figure 2: "
+            f"{mismatches}"
+        )
+    return {
+        "previous_plotting_arrays_path": str(previous_path),
+        "previous_plotting_arrays_sha256": _sha256(previous_path),
+        "comparison_method": "numpy.array_equal",
+        "arrays_exactly_unchanged": comparisons,
+        "all_compared_arrays_exactly_unchanged": True,
+    }
+
+
 def _validate_source_manifest(
     *,
     source_manifest_path: Path,
@@ -414,6 +465,7 @@ def build_revised_self_rate_figure(
     source_manifest_path: Path,
     compatibility_path: Path,
     permutation_schedule_metadata_path: Path,
+    previous_plotting_arrays_path: Path | None,
     output_dir: Path,
     repository_root: Path,
     requested_topomap_times_s: Sequence[float] = (-0.900, -0.650, -0.422),
@@ -423,8 +475,13 @@ def build_revised_self_rate_figure(
     formats: Sequence[str] = ("png", "pdf"),
     dpi: int = 300,
     thin_line_width: float = 0.65,
-    significant_line_width: float = 2.4,
+    background_trace_alpha: float = 0.25,
+    significant_line_width: float = 1.5,
     isolated_marker_size: float = 3.0,
+    topomap_contours: int = 3,
+    connector_color: str = "#B8BDC5",
+    connector_line_width: float = 0.8,
+    connector_alpha: float = 0.8,
     theme_config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Validate, render, and document revised behavioural-neural Figure 2."""
@@ -469,6 +526,20 @@ def build_revised_self_rate_figure(
     )
     selected_times_s = times_s[selected_indices]
     shared_vlim_uv = float(np.max(np.abs(coefficient_uv[:, selected_indices])))
+    presentation_only_comparison = None
+    if previous_plotting_arrays_path is not None:
+        presentation_only_comparison = _compare_previous_plotting_arrays(
+            previous_path=previous_plotting_arrays_path,
+            coefficient_uv=coefficient_uv,
+            beta_v=beta_v,
+            corrected_p=corrected_p,
+            partial_t=partial_t,
+            significance_mask=significance_mask,
+            times_s=times_s,
+            channel_names=channel_names,
+            selected_indices=selected_indices,
+            selected_times_s=selected_times_s,
+        )
 
     peak_channel = str(validation["component"]["peak"]["channel"])
     peak_time_s = float(validation["component"]["peak"]["time_s"])
@@ -558,8 +629,13 @@ def build_revised_self_rate_figure(
         cmap=cmap,
         vlim_uv=shared_vlim_uv,
         thin_line_width=thin_line_width,
+        background_trace_alpha=background_trace_alpha,
         significant_line_width=significant_line_width,
         isolated_marker_size=isolated_marker_size,
+        topomap_contours=topomap_contours,
+        connector_color=connector_color,
+        connector_line_width=connector_line_width,
+        connector_alpha=connector_alpha,
         reference_color=get_theme_color("reference", theme),
     )
     if render_diagnostics["significant_overlay_node_count"] != int(
@@ -577,8 +653,9 @@ def build_revised_self_rate_figure(
     caption = (
         "Figure 2. Primary self-rate EEG regression coefficients, not conventional averaged "
         "ERPs, across the strictly pre-onset −2.000 ≤ t < 0 s window. Each spatially "
-        "coloured trace represents one BioSemi-64 sensor; thick trace sections mark only "
-        "channel–time samples with map-corrected p ≤ .05. Coefficients are shown in µV per "
+        "coloured trace represents one BioSemi-64 sensor. Thin translucent traces show all "
+        "channel coefficients; thick opaque segments indicate channel–time samples surviving "
+        "TFCE correction. Coefficients are shown in µV per "
         "1 syllable/s increase in self articulation rate. Topographies show the full "
         f"unthresholded coefficient distribution at the recorded samples {selected_labels} "
         "on one symmetric, zero-centred scale; marked sensors pass the corrected threshold "
@@ -592,8 +669,8 @@ def build_revised_self_rate_figure(
     )
     alt_text = (
         "MNE-style joint plot of self-rate EEG regression coefficients rather than averaged "
-        "ERPs. Sixty-four thin, spatially coloured sensor traces span −2 seconds to just "
-        "before self-speech onset at zero; locally thicker same-colour segments identify the "
+        "ERPs. Sixty-four thin, translucent, spatially coloured sensor traces span −2 seconds "
+        "to just before self-speech onset at zero; locally thicker opaque same-colour segments identify the "
         "286 channel–time samples passing two-sided TFCE map correction at p ≤ .05. A "
         "horizontal zero-coefficient line and a vertical speech-onset line are shown. Three "
         f"connected scalp maps at {selected_labels} display all signed coefficients on a "
@@ -610,12 +687,15 @@ def build_revised_self_rate_figure(
     _write_text_new(alt_text_path, alt_text + "\n")
 
     source_paths = [*source_output_paths, source_manifest_path]
+    if previous_plotting_arrays_path is not None:
+        source_paths.append(previous_plotting_arrays_path)
     metadata = {
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "figure": "revised Figure 2: primary self-rate EEG coefficients",
         "source_run_identity": EXPECTED_RUN_ID,
         "source_manifest_validation": source_manifest_validation,
         "authoritative_result_validation": validation,
+        "presentation_only_comparison": presentation_only_comparison,
         "sample": {
             "events": EXPECTED_ROWS,
             "participants": EXPECTED_PARTICIPANTS,
@@ -665,8 +745,28 @@ def build_revised_self_rate_figure(
                 shared_vlim_uv,
             ],
             "thin_line_width": thin_line_width,
+            "background_trace_alpha": background_trace_alpha,
             "significant_line_width": significant_line_width,
+            "highlight_to_background_width_ratio": (
+                significant_line_width / thin_line_width
+            ),
             "isolated_marker_size": isolated_marker_size,
+            "topomap_contours": topomap_contours,
+            "significant_sensor_marker": {
+                "shape": "outlined circle",
+                "facecolor": "none",
+                "edgecolor": "#111827",
+                "requested_size": 6.0,
+                "requested_edge_width": 1.0,
+            },
+            "connector_style": {
+                "in_axis_vertical_lines": "removed",
+                "external_map_links": "retained",
+                "color": connector_color,
+                "line_width": connector_line_width,
+                "alpha": connector_alpha,
+                "zorder": 0,
+            },
             "render_diagnostics": render_diagnostics,
             "formats": list(formats),
             "dpi": dpi,
@@ -719,6 +819,10 @@ def build_revised_self_rate_figure(
             "topomap_markers_equal_selected_time_masks": "passed",
             "topographies_and_butterfly_use_same_converted_coefficients": "passed",
             "shared_symmetric_topography_scale": "passed",
+            "previous_figure_arrays_and_conversion_exactly_unchanged": (
+                "passed" if presentation_only_comparison is not None else "not_requested"
+            ),
+            "presentation_settings_only": True,
             "model_refit_or_new_permutation": False,
         },
     }

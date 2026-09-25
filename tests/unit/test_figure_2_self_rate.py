@@ -4,8 +4,10 @@ import os
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from rate.viz.figure_2_self_rate import (
+    _compare_previous_plotting_arrays,
     convert_beta_v_per_sd_to_uv_per_rate,
     select_nearest_time_indices,
 )
@@ -34,6 +36,59 @@ def test_select_nearest_time_indices_returns_recorded_samples() -> None:
 def test_isolated_true_indices_does_not_invent_temporal_extent() -> None:
     mask = np.asarray([False, True, False, True, True, False, True])
     assert _isolated_true_indices(mask).tolist() == [1, 6]
+
+
+def test_previous_plotting_arrays_must_be_exactly_unchanged(tmp_path: Path) -> None:
+    coefficient_uv = np.arange(12, dtype=float).reshape(3, 4)
+    beta_v = coefficient_uv * 1e-6
+    corrected_p = np.linspace(0.01, 0.12, 12).reshape(3, 4)
+    partial_t = coefficient_uv - 5.0
+    significance_mask = corrected_p <= 0.05
+    times_s = np.asarray([-0.5, -0.375, -0.25, -0.125])
+    channel_names = ["A", "B", "C"]
+    selected_indices = np.asarray([0, 2])
+    selected_times_s = times_s[selected_indices]
+    previous_path = tmp_path / "previous.npz"
+    np.savez_compressed(
+        previous_path,
+        coefficient_uv_per_syllable_per_second=coefficient_uv,
+        saved_beta_v_per_pooled_sd=beta_v,
+        corrected_p=corrected_p,
+        partial_t=partial_t,
+        significance_mask=significance_mask,
+        times_s=times_s,
+        channel_names=np.asarray(channel_names, dtype="U"),
+        selected_topomap_indices=selected_indices,
+        selected_topomap_times_s=selected_times_s,
+    )
+
+    comparison = _compare_previous_plotting_arrays(
+        previous_path=previous_path,
+        coefficient_uv=coefficient_uv,
+        beta_v=beta_v,
+        corrected_p=corrected_p,
+        partial_t=partial_t,
+        significance_mask=significance_mask,
+        times_s=times_s,
+        channel_names=channel_names,
+        selected_indices=selected_indices,
+        selected_times_s=selected_times_s,
+    )
+    assert comparison["all_compared_arrays_exactly_unchanged"] is True
+
+    with pytest.raises(ValueError, match="differs numerically"):
+        _compare_previous_plotting_arrays(
+            previous_path=previous_path,
+            coefficient_uv=coefficient_uv + 1.0,
+            beta_v=beta_v,
+            corrected_p=corrected_p,
+            partial_t=partial_t,
+            significance_mask=significance_mask,
+            times_s=times_s,
+            channel_names=channel_names,
+            selected_indices=selected_indices,
+            selected_times_s=selected_times_s,
+        )
 
 
 def test_tfce_joint_plot_verifies_scaling_segments_and_markers(tmp_path: Path) -> None:
@@ -69,6 +124,22 @@ def test_tfce_joint_plot_verifies_scaling_segments_and_markers(tmp_path: Path) -
     assert diagnostics["significant_overlay_node_count"] == 4
     assert diagnostics["isolated_significant_sample_markers"] == 2
     assert diagnostics["topomap_marker_counts"] == [1, 1, 1]
+    assert diagnostics["background_trace_alpha"] == 0.25
+    assert diagnostics["significant_trace_alpha"] == 1.0
+    assert diagnostics["coefficient_data_range_fully_visible"] is True
+    assert 2.0 <= diagnostics["highlight_to_background_width_ratio"] <= 2.5
+    assert diagnostics["connectors"]["removed_vertical_connector_count"] == 3
+    assert diagnostics["connectors"]["external_connector_count"] == 3
+    assert diagnostics["connectors"]["zorder"] == 0
+    contour_levels = diagnostics[
+        "topomap_contour_levels_uv_per_syllable_per_second"
+    ]
+    assert len(contour_levels) == 3
+    np.testing.assert_allclose(
+        contour_levels,
+        [-abs(contour_levels[0]), 0.0, abs(contour_levels[0])],
+    )
+    assert diagnostics["topomap_marker_style"]["markerfacecolor"] == "none"
     assert diagnostics[
         "maximum_display_scaling_error_uv_per_syllable_per_second"
     ] < 1e-12

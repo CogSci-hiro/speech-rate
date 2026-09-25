@@ -19,6 +19,11 @@ from rate.viz.figure_2_self_rate import (
 
 LOGGER = logging.getLogger(__name__)
 REQUIRES_CONFIG = False
+PREVIOUS_FIGURE_RUN_ID = (
+    "self-rate-figure-2__primary-no-epoch-correction__"
+    "common-case-4747-negative-time-64x128__coefficients-joint-plot__"
+    "definitive__src-1f345c1b9030__run-092c7429e526"
+)
 
 
 def add_subparser(subparsers) -> ArgumentParser:
@@ -33,6 +38,7 @@ def add_subparser(subparsers) -> ArgumentParser:
     parser.add_argument("--source-manifest")
     parser.add_argument("--compatibility")
     parser.add_argument("--permutation-schedule-metadata")
+    parser.add_argument("--previous-plotting-arrays")
     parser.add_argument("--output-dir")
     return parser
 
@@ -87,6 +93,16 @@ def _default_output_dir(
     return revision_root / "definitive" / run_id / "outputs"
 
 
+def _default_previous_plotting_arrays(revision_root: Path) -> Path:
+    return (
+        revision_root
+        / "definitive"
+        / PREVIOUS_FIGURE_RUN_ID
+        / "outputs"
+        / "figure_2_self_rate_plotting_arrays.npz"
+    )
+
+
 def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
     del config
     repository_root = Path.cwd().resolve()
@@ -104,6 +120,16 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
     missing = [str(path) for path in source_paths.values() if not path.exists()]
     if missing:
         raise FileNotFoundError(f"Missing authoritative Figure 2 inputs: {missing}")
+    previous_plotting_arrays_path = (
+        Path(args.previous_plotting_arrays).resolve()
+        if args.previous_plotting_arrays
+        else _default_previous_plotting_arrays(revision_root)
+    )
+    if not previous_plotting_arrays_path.exists():
+        raise FileNotFoundError(
+            "Missing preceding Figure 2 plotting arrays for presentation-only comparison: "
+            f"{previous_plotting_arrays_path}"
+        )
 
     implementation_paths = [
         repository_root / "src/rate/viz/figure_2_self_rate.py",
@@ -116,7 +142,10 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
         if args.output_dir
         else _default_output_dir(
             revision_root=revision_root,
-            source_paths=source_paths,
+            source_paths={
+                **source_paths,
+                "previous_plotting_arrays": previous_plotting_arrays_path,
+            },
             implementation_paths=implementation_paths,
         )
     )
@@ -151,6 +180,7 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
         permutation_schedule_metadata_path=source_paths[
             "permutation_schedule_metadata"
         ],
+        previous_plotting_arrays_path=previous_plotting_arrays_path,
         output_dir=output_dir,
         repository_root=repository_root,
         requested_topomap_times_s=tuple(
@@ -164,12 +194,21 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
         formats=formats,
         dpi=dpi,
         thin_line_width=float(figure_config.get("thin_line_width", 0.65)),
+        background_trace_alpha=float(
+            figure_config.get("background_trace_alpha", 0.25)
+        ),
         significant_line_width=float(
-            figure_config.get("significant_line_width", 2.4)
+            figure_config.get("significant_line_width", 1.5)
         ),
         isolated_marker_size=float(
             figure_config.get("isolated_marker_size", 3.0)
         ),
+        topomap_contours=int(figure_config.get("topomap_contours", 3)),
+        connector_color=str(figure_config.get("connector_color", "#B8BDC5")),
+        connector_line_width=float(
+            figure_config.get("connector_line_width", 0.8)
+        ),
+        connector_alpha=float(figure_config.get("connector_alpha", 0.8)),
         theme_config=theme,
     )
     LOGGER.info("Wrote revised self-rate Figure 2 to %s", output_dir)

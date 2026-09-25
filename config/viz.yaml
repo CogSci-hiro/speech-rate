@@ -141,8 +141,13 @@ viz:
       montage: "biosemi64"
       topomap_cmap: "RdBu_r"
       thin_line_width: 0.65
-      significant_line_width: 2.4
+      background_trace_alpha: 0.25
+      significant_line_width: 1.5
       isolated_marker_size: 3.0
+      topomap_contours: 3
+      connector_color: "#B8BDC5"
+      connector_line_width: 0.8
+      connector_alpha: 0.8
     lmeeeg_nested_supplement:
       significance_threshold: 0.05
       figures:
