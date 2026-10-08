@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import platform
 import socket
+import subprocess
 import sys
 import time
 from typing import Any, Mapping, Sequence
@@ -278,6 +279,32 @@ def _require_single_thread_environment() -> None:
         )
 
 
+def _require_clean_revision_commit(git, repository: Path) -> None:
+    if git.dirty:
+        raise RevisionConfigError("Study execution requires a clean runtime checkout.")
+    if git.branch == "revision/cercor-major-2026":
+        return
+    if not git.detached:
+        raise RevisionConfigError("Study execution requires revision/cercor-major-2026.")
+    reachable = subprocess.run(
+        [
+            "git",
+            "merge-base",
+            "--is-ancestor",
+            git.commit_hash,
+            "revision/cercor-major-2026",
+        ],
+        cwd=repository,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if reachable.returncode != 0:
+        raise RevisionConfigError(
+            "Detached runtime commit is not reachable from revision/cercor-major-2026."
+        )
+
+
 def _write_results_report(
     path: Path,
     *,
@@ -451,8 +478,7 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
 
     _require_single_thread_environment()
     git = capture_git_state(Path.cwd())
-    if git.dirty or git.branch != "revision/cercor-major-2026":
-        raise RevisionConfigError("Study execution requires the clean revision branch.")
+    _require_clean_revision_commit(git, Path.cwd())
 
     outputs["manifest"].parent.mkdir(parents=True, exist_ok=True)
     outputs["compatibility.json"].parent.mkdir(parents=True, exist_ok=True)
