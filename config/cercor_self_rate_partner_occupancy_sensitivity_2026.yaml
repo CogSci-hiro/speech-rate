@@ -1,0 +1,106 @@
+cercor_self_rate_partner_occupancy_sensitivity_2026:
+  status:
+    scientific_role: "additional_post_review_exploratory_self_rate_sensitivity"
+    replaces_primary_step7: false
+    changes_existing_results: false
+    retrospective_family_insertion_prohibited: true
+    formal_model_difference_test_prohibited: true
+    automatic_extension_authorized: false
+
+  base_revision:
+    config_path: "config/cercor_revision_2026.yaml"
+    configuration_sha256: "026bab8f4550a586cfbb1bc6d058417e04796fe8b18d202607f3866364ed7b49"
+    primary_cohort_rows: 4747
+    participants: 30
+    dyads: 15
+    ordered_event_ids_sha256: "7b9693f70d9461cc5ab129e5a929835a2e4e3571abdd7b2e68ae6d64829fbdd6"
+    canonical_table_sha256: "ebf775528aa57a5450f4faf0da0f0570c8d04a9a93804e62989650cef99f3478"
+
+  response:
+    source: "qualified_primary_self_onset_epochs"
+    preprocessing_variant: "primary_no_epoch_correction"
+    epoch_baseline_subtraction: false
+    epoch_detrending: false
+    channels: 64
+    samples: 128
+    sampling_hz: 64.0
+    start_s: -2.0
+    end_s: 0.0
+    half_open: true
+    include_t_zero: false
+
+  occupancy:
+    source_column: "partner_speech_occupancy_pre"
+    duration_source_column: "partner_speech_duration_pre_s"
+    count_source_column: "partner_ipu_count_pre"
+    annotation_pool: "all_valid_positive_duration_partner_annotations_same_dyad_task_run"
+    selected_adjacent_partner_only: false
+    canonical_event_thresholds_applied: false
+    window_s: [-2.0, 0.0]
+    denominator_s: 2.0
+    half_open: true
+    algorithm: "clip_intervals_merge_overlaps_sum_union_duration_divide_by_2_seconds"
+    expected_range: [0.0, 1.0]
+    zero_value_interpretation: "zero_annotated_occupancy_not_independently_verified_silence"
+    reuse_existing_canonical_variable: true
+
+  model:
+    cohort: "original_common_case_4747"
+    full_formula: "EEG ~ self_rate + latency + duration_s + time_within_run + run + partner_speech_occupancy + (1 | subject_id)"
+    reduced_formula: "EEG ~ latency + duration_s + time_within_run + run + partner_speech_occupancy + (1 | subject_id)"
+    tested_predictor: "self_rate"
+    only_change_from_primary: "add_partner_speech_occupancy"
+    standardized_predictors: ["self_rate", "latency", "duration_s", "time_within_run", "partner_speech_occupancy"]
+    primary_scaling: "identical_frozen_step7_constants"
+    occupancy_scaling: "pooled_population_z_score_over_identical_cohort_ddof_0"
+    run_standardized: false
+    prohibited_terms:
+      - "partner_rate"
+      - "within_between_decomposition"
+      - "previous_speech_controls"
+      - "extra_duration_terms"
+      - "random_slopes"
+      - "event_exclusions"
+    numerical_fitting_source: "base_revision.eeg_models.self_rate_primary.numerical_fitting"
+    beta_units: "volts_per_one_pooled_sd_increase_in_self_rate_adjusted_for_partner_speech_occupancy"
+
+  inference:
+    scheme: "reduced_model_conditional_residual_reconstruction_with_full_model_refit"
+    blocks: "participant_by_run_circular_shifts_without_crossing_recording_boundaries"
+    exclude_global_identity: true
+    exclude_duplicate_mappings: true
+    shared_mapping_across_channel_time_features: true
+    uniform_cyclic_offsets: true
+    tail: "two_sided"
+    tfce:
+      start: 0.0
+      step: 0.2
+      h_power: 2.0
+      e_power: 0.5
+    adjacency: "verified_biosemi64_64x128"
+    plus_one_p_value: true
+    multiplicity: "single_map_sensor_time_fwer_only"
+    existing_two_test_production_family_membership: false
+
+  execution:
+    initial_target: 500
+    allowed_manual_extension_targets: [1000, 5000]
+    schedule_capacity: 5000
+    schedule_source: "duration_omitted_production_followup_master_schedule"
+    seed: 2026090328
+    schedule_reuse_basis: "identical_ordered_events_and_participant_by_run_blocks"
+    batch_size: 5
+    maximum_workers: 5
+    numerical_threads_per_process: 1
+    atomic_prefix_stable_checkpoint: true
+    automatic_extension: false
+
+  reporting:
+    corrected_components_are_descriptive_summaries_of_nodewise_tfce_mask: true
+    cluster_level_p_value_not_implemented: true
+    stationarity_diagnostics_are_diagnostic_only: true
+    compare_with_primary_frontocentral_component_descriptively: true
+    formal_difference_from_primary_prohibited: true
+    null_establishes_absence: false
+    positive_excludes_acoustic_or_movement_confounding: false
+    regenerate_manuscript_figures: false
