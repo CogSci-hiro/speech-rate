@@ -213,7 +213,8 @@ def _compare_primary(
         raise RevisionConfigError("Definitive primary Step-7 maps or summary are missing.")
     with np.load(maps_path, allow_pickle=False) as stored:
         primary_t = np.asarray(stored["partial_t"], dtype=float)
-        primary_p = np.asarray(stored["p_map"], dtype=float)
+        primary_p_key = "corrected_p" if "corrected_p" in stored.files else "p_map"
+        primary_p = np.asarray(stored[primary_p_key], dtype=float)
     if primary_t.shape != sensitivity_t.shape or primary_p.shape != sensitivity_p.shape:
         raise RevisionConfigError("Primary and sensitivity maps have incompatible shapes.")
     primary_mask = primary_p <= 0.05

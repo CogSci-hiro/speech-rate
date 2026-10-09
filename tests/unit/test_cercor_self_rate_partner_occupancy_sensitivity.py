@@ -7,6 +7,7 @@ import pandas as pd
 from scipy import sparse
 
 from rate.cli.commands.cercor_run_self_rate_partner_occupancy_sensitivity import (
+    _compare_primary,
     _finalize_maps,
 )
 from rate.revision.eeg_gatekeeper import SignedTfceMaps
@@ -111,3 +112,29 @@ def test_single_map_finalization_does_not_apply_production_family_correction() -
     )
     assert result["p_map"][0, 0] == 0.2
     assert result["nodes"] == 0
+
+
+def test_primary_comparison_reads_definitive_corrected_p_key(
+    monkeypatch, tmp_path
+) -> None:
+    maps_path = tmp_path / "primary_maps.npz"
+    summary_path = tmp_path / "primary_summary.json"
+    primary_t = np.asarray([[2.0, -1.0], [0.5, 3.0]])
+    primary_p = np.asarray([[0.01, 0.8], [0.2, 0.04]])
+    np.savez(maps_path, partial_t=primary_t, corrected_p=primary_p)
+    summary_path.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(
+        "rate.cli.commands.cercor_run_self_rate_partner_occupancy_sensitivity._primary_paths",
+        lambda _base: (maps_path, summary_path),
+    )
+
+    result = _compare_primary(
+        sensitivity_t=primary_t.copy(),
+        sensitivity_p=primary_p.copy(),
+        base=object(),
+    )
+
+    assert result["whole_map_partial_t_correlation"] == 1.0
+    assert result["primary_significant_nodes"] == 2
+    assert result["sensitivity_significant_nodes"] == 2
+    assert result["corrected_mask_intersection_nodes"] == 2
