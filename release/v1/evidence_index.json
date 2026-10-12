@@ -18,12 +18,12 @@
     },
     {
       "path": "config/cercor_release_v1_2026.yaml",
-      "sha256": "b187534292bcc5e95b428a4bec6a403e5a4088c910912e77a072081a711ad158"
+      "sha256": "fe380af87dcf7f6224707651acf9fbd4d3d3e5abb2473b420e0a2abfd5601f34"
     }
   ],
   "provenance": {
     "v0_candidate_commit": "58558beb1197e339391b06a0eb7a1217f57d7c76",
-    "original_primary_computation_commit": "f5838aa8325c947a7b2cac64f0770ea84cc27098",
+    "original_primary_computation_commit": "f5838aa8325e0472604c626731b72503a40b8726",
     "occupancy_compatibility_commit": "881b96b6c5d268b00ef417fdfe9f3753736bde97",
     "compatibility_commit_pushed": false
   },
