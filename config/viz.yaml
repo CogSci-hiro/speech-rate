@@ -148,6 +148,76 @@ viz:
       connector_color: "#B8BDC5"
       connector_line_width: 0.8
       connector_alpha: 0.8
+    figure_s1_preprocessing_coefficients:
+      significance_threshold: 0.05
+      requested_topomap_times_s: [-0.900, -0.650, -0.422]
+      montage: "biosemi64"
+      topomap_cmap: "RdBu_r"
+      figsize: [27.0, 8.6]
+      thin_line_width: 0.65
+      background_trace_alpha: 0.25
+      significant_line_width: 3.0
+      isolated_marker_size: 3.0
+      topomap_contours: 3
+      connector_color: "#B8BDC5"
+      connector_line_width: 0.8
+      connector_alpha: 0.8
+    figure_2_preprocessing_partial_t:
+      significance_threshold: 0.05
+      requested_topomap_times_s: [-0.900, -0.650, -0.422]
+      montage: "biosemi64"
+      topomap_cmap: "RdBu_r"
+      figsize: [22.0, 39.0]
+      font_size_scale: 6.0
+      stack_panels_vertically: true
+      thin_line_width: 0.65
+      background_trace_alpha: 0.25
+      significant_line_width: 3.0
+      isolated_marker_size: 3.0
+      topomap_contours: 3
+      connector_color: "#B8BDC5"
+      connector_line_width: 0.8
+      connector_alpha: 0.8
+    figure_3_model_robustness_partial_t:
+      significance_threshold: 0.05
+      requested_topomap_times_s: [-0.900, -0.650, -0.422]
+      montage: "biosemi64"
+      topomap_cmap: "RdBu_r"
+      figsize: [22.0, 39.0]
+      font_size_scale: 6.0
+      stack_panels_vertically: true
+      thin_line_width: 0.65
+      background_trace_alpha: 0.25
+      significant_line_width: 3.0
+      isolated_marker_size: 3.0
+      topomap_contours: 3
+      connector_color: "#B8BDC5"
+      connector_line_width: 0.8
+      connector_alpha: 0.8
+    figure_s2_model_robustness_coefficients:
+      significance_threshold: 0.05
+      requested_topomap_times_s: [-0.900, -0.650, -0.422]
+      montage: "biosemi64"
+      topomap_cmap: "RdBu_r"
+      figsize: [27.0, 8.6]
+      thin_line_width: 0.65
+      background_trace_alpha: 0.25
+      significant_line_width: 3.0
+      isolated_marker_size: 3.0
+      topomap_contours: 3
+      connector_color: "#B8BDC5"
+      connector_line_width: 0.8
+      connector_alpha: 0.8
+      waveform_y_min_uv_per_sd: -1.0
+    figure_s3_leave_one_dyad_out:
+      formats: ["png", "pdf", "svg"]
+      figsize: [15.0, 5.8]
+      font_scale: 2.0
+    figure_s5_primary_eeg_diagnostics:
+      formats: ["png", "pdf", "svg"]
+      figsize: [17.8, 5.7]
+      histogram_bins: 40
+      font_scale: 2.0
     lmeeeg_nested_supplement:
       significance_threshold: 0.05
       figures:

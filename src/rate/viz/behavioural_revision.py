@@ -319,9 +319,9 @@ def _plot_coefficients(
     font_scale: float,
 ) -> None:
     labels = [
-        "Adjacent · primary\nn = 4,747",
-        "Adjacent · joint\nn = 4,642",
-        "Lag-2 · joint\nn = 4,642",
+        "Adjacent\nprimary",
+        "Adjacent\njoint",
+        "Lag2\njoint",
     ]
     estimates = coefficients["estimate"].to_numpy(dtype=float)
     lower = coefficients["confidence_lower"].to_numpy(dtype=float)

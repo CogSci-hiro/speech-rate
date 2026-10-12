@@ -1,0 +1,32 @@
+cercor_release_v1_2026:
+  decision_date: "2026-10-12"
+  status: "release_candidate"
+  permutation_targets:
+    primary_self_rate: 5000
+    partner_rate: 1000
+    retained_self_rate_sensitivities: 1000
+  retained_self_rate_sensitivities:
+    - sensitivity_early_baseline
+    - sensitivity_preonset_detrend
+    - duration_omitted
+    - within_between
+    - prospective_specificity
+    - partner_speech_occupancy
+  descriptive_without_permutation_inference:
+    - leave_one_dyad_out
+  correction_families:
+    preprocessing_variants: "within_map_two_sided_tfce"
+    duration_omitted: "within_map_two_sided_tfce"
+    within_between: "within_map_two_sided_tfce_then_bonferroni_two"
+    prospective_specificity: "within_map_two_sided_tfce_then_bonferroni_two"
+    partner_speech_occupancy: "within_map_two_sided_tfce"
+  supersedes_for_release_selection:
+    - config/cercor_self_rate_5000_extension_2026.yaml
+  preservation:
+    historical_plans_and_outputs_remain_unchanged: true
+    no_result_recomputation_for_release_figures: true
+    no_cross_model_significance_comparisons: true
+  provenance:
+    original_primary_computation_commit: "f5838aa8325c947a7b2cac64f0770ea84cc27098"
+    occupancy_compatibility_commit: "881b96b6c5d268b00ef417fdfe9f3753736bde97"
+    v0_candidate_commit: "58558beb1197e339391b06a0eb7a1217f57d7c76"

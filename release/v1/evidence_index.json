@@ -1,0 +1,151 @@
+{
+  "schema_version": "speech-rate-release-evidence-1.0.0",
+  "release": "v1 candidate",
+  "decision_date": "2026-10-12",
+  "result_root_variable": "revision_root",
+  "configuration": [
+    {
+      "path": "config/cercor_revision_2026.yaml",
+      "sha256": "37af0331f0cfe9bd413b517347bd163263621bff7ed7e838fc74814fff1136fb"
+    },
+    {
+      "path": "config/cercor_self_rate_production_followups_2026.yaml",
+      "sha256": "72eeffce930cfcf78ccb153ae17724ac2b8e97799f4eb0f71852490e9e0f7caa"
+    },
+    {
+      "path": "config/cercor_self_rate_partner_occupancy_sensitivity_2026.yaml",
+      "sha256": "11114c3b4ea7d989c0469c3afbade48ac0fab88dca0e50e896c0ab85de4a8729"
+    },
+    {
+      "path": "config/cercor_release_v1_2026.yaml",
+      "sha256": "b187534292bcc5e95b428a4bec6a403e5a4088c910912e77a072081a711ad158"
+    }
+  ],
+  "provenance": {
+    "v0_candidate_commit": "58558beb1197e339391b06a0eb7a1217f57d7c76",
+    "original_primary_computation_commit": "f5838aa8325c947a7b2cac64f0770ea84cc27098",
+    "occupancy_compatibility_commit": "881b96b6c5d268b00ef417fdfe9f3753736bde97",
+    "compatibility_commit_pushed": false
+  },
+  "evidence": [
+    {
+      "id": "behavioural_adjacent_and_lag2",
+      "conclusion": "Adjacent partner rate predicts self rate; the adjacent effect remains in the conditional lag-2 model.",
+      "events": {"primary": 4747, "joint_lag2": 4642},
+      "summary_path_template": "${revision_root}/definitive/behavioural-gatekeeper__primary-no-epoch-correction__primary-4747-and-joint-lag2-4642__adjacent-within-and-conditional-lag2__definitive__cfg-543658ffe1b4__run-cf195d937bde/outputs/behavioural-gatekeeper__primary-no-epoch-correction__primary-4747-and-joint-lag2-4642__adjacent-within-and-conditional-lag2__definitive__cfg-543658ffe1b4__run-cf195d937bde__behavioural_decision_summary.json",
+      "summary_sha256": "f582a69050e30f8126fce9616029a0b23f421382fe573025970b3b3116f83d61",
+      "manifest_sha256": "10651db1edef88f98db2a81d820c7e1c19710e8f586e3aea21120e478c213031",
+      "checks": {"primary_lrt_p": 0.02915922312846111, "conditional_adjacent_lrt_p": 0.01758272777996909}
+    },
+    {
+      "id": "primary_self_rate_eeg",
+      "conclusion": "Positive frontocentral self-rate association from -1.046875 to -0.296875 s.",
+      "events": 4747,
+      "permutations": 5000,
+      "correction": "within-map two-sided TFCE",
+      "minimum_corrected_p": 0.011597680463907219,
+      "significant_nodes": 286,
+      "maps_sha256": "4076d2288451877c56470ff8676fd656abba625c4f8a6b64574316c192b27472",
+      "summary_sha256": "6b9a72ffe66030b1c7536a2bbf2a35c0c13de4b2d98b2d1a5370b1e3da1d0226",
+      "checkpoint_sha256": "96dce4b5dc193b67dbae42b6eddb41aa600ef2d65c30bc5e6f0787ab4e2c8161",
+      "result_path_template": "${revision_root}/definitive/self-rate-eeg-gatekeeper__primary-no-epoch-correction__common-case-4747-negative-time-64x128__self-rate-partial-t-two-sided-tfce__definitive__cfg-e4af4a5a352e__run-1f345c1b9030"
+    },
+    {
+      "id": "partner_rate_eeg",
+      "conclusion": "No partner-rate association survives correction.",
+      "events": 4747,
+      "permutations": 1000,
+      "correction": "within-map two-sided TFCE",
+      "minimum_corrected_p": 0.7342657342657343,
+      "significant_nodes": 0,
+      "summary_sha256": "43e47f8567c1c150ffc26d500035355c356205b8e06acf41b1d9144ea020d681",
+      "manifest_sha256": "3f2b7478fbf58ab40fbdb8c4d209f9e813dd04a204c4212c6f3d0bbaafc24ed2",
+      "result_path_template": "${revision_root}/intermediate/partner-rate-eeg-gatekeeper__primary-no-epoch-correction__common-case-4747-negative-time-64x128__adjacent-partner-rate-partial-t-two-sided-tfce__intermediate__cfg-d161114bdbf2__run-1486d8b959e7"
+    },
+    {
+      "id": "early_baseline",
+      "events": 4747,
+      "permutations": 1000,
+      "correction": "within-map two-sided TFCE",
+      "minimum_corrected_p": 0.008991008991008992,
+      "significant_nodes": 597,
+      "tested_predictor_sd": 1.5327869097645777,
+      "maps_sha256": "8494c94406debbd3126e7f21e0d58fe9cb91f117bf597dc0c1c83a0d8a27b8d3",
+      "summary_sha256": "9215b0f0d1460151803bd62a880f559cea36fcbfdf6e4fc4b50ac31471dc4a62"
+    },
+    {
+      "id": "preonset_detrend",
+      "events": 4747,
+      "permutations": 1000,
+      "correction": "within-map two-sided TFCE",
+      "minimum_corrected_p": 0.000999000999000999,
+      "significant_nodes": 1035,
+      "tested_predictor_sd": 1.5327869097645777,
+      "maps_sha256": "069d5547988640e5e336bca8d119e593008675882153f717f2e2f020e3e00a83",
+      "summary_sha256": "3f9049bb35b178b00dc4b66642112ea3f3966f7a9071854407834fb6501e02a7"
+    },
+    {
+      "id": "duration_omitted",
+      "events": 4747,
+      "permutations": 1000,
+      "correction": "within-map two-sided TFCE",
+      "minimum_corrected_p": 0.01998001998001998,
+      "significant_nodes": 373,
+      "tested_predictor_sd": 1.5327869097645777,
+      "maps_sha256": "9c0f8d5241f495b2f5f1578e8e64fe29cc1888998937287f7f086e0722f93430",
+      "summary_sha256": "fb33466c55ffe0f9d142ce7285e2bd9bceb11c3018e9e3306917d5bbc691f979"
+    },
+    {
+      "id": "within_between",
+      "events": 4747,
+      "permutations": 1000,
+      "correction": "within-map two-sided TFCE then saved two-test Bonferroni correction",
+      "minimum_corrected_p": 0.013986013986013986,
+      "significant_nodes": 155,
+      "tested_predictor": "self_rate_within",
+      "tested_predictor_sd": 1.4224886346797174,
+      "maps_sha256": "fef687ba2afc036607ec873875bb0d275d660b73c3f1ce1492a4319f3ec1bb7b",
+      "summary_sha256": "a0f0d9c39c977861d3902ec2f3eeb585c7301e03669189c986000750ce783a32"
+    },
+    {
+      "id": "previous_self_speech_controls",
+      "events": 4657,
+      "permutations": 1000,
+      "correction": "within-map two-sided TFCE then saved two-test Bonferroni correction",
+      "minimum_corrected_p": 0.005994005994005994,
+      "significant_nodes": 215,
+      "tested_predictor": "self_rate_within",
+      "tested_predictor_sd": 1.4256907572040687,
+      "maps_sha256": "7a5d7d5362e032207f1bdade660d1b54ea8aa09452adec3df109b4f69ad746f9",
+      "summary_sha256": "4d4645f4c34c58773fe5d40f0b0bcdb74d62b3168af2cb8c0be4dae52ea2eac8"
+    },
+    {
+      "id": "partner_speech_overlap",
+      "events": 4747,
+      "permutations": 1000,
+      "correction": "within-map two-sided TFCE",
+      "minimum_corrected_p": 0.016983016983016984,
+      "significant_nodes": 276,
+      "tested_predictor_sd": 1.5327869097645777,
+      "maps_sha256": "30fe64a6e5e0988f1a1885eba62715f86609408b82b11de4e40773cce2bcaae1",
+      "summary_sha256": "0e66b65a42ee1c27981869c17f4e9f27155acd4e6d248e02171cbfbed073ab63",
+      "checkpoint_sha256": "010a12314f3104138d6705a3d7d80673b22297858d359771ba3bd2293589439a",
+      "component": {"direction": "positive", "start_s": -1.046875, "end_s": -0.296875, "peak_channel": "FC1", "peak_time_s": -0.421875, "peak_t": 4.298043613159902},
+      "descriptive_primary_comparison": {"whole_map_r": 0.9990719570620978, "primary_region_r": 0.9909425309298414, "sign_agreement": 1.0}
+    },
+    {
+      "id": "leave_one_dyad_out",
+      "conclusion": "All 15 descriptive refits preserve positive coefficients in the fixed primary component.",
+      "permutations": null,
+      "status": "descriptive_only",
+      "source_sha256": "1f2be56c58923393e0c20f042b9ae6ecb90c62cc1bfab605f676f599f2477768"
+    }
+  ],
+  "figure_artifacts": {
+    "expected_manifest_path_template": "${new_release_figure_root}/release_v1_figure_manifest.json",
+    "figure_4_and_s2_panel_permutations": [1000, 1000, 1000, 1000, 1000, 1000],
+    "figure_s1_permutations": 5000,
+    "coefficient_units": "microvolts per 1 syllable/second",
+    "no_analysis_computation": true
+  }
+}
