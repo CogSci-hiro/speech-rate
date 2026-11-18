@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from rate.revision.epochs import channel_order_hash, numeric_array_hash
+from rate.revision.provenance import verify_recorded_output
 from rate.viz.joint_weights import plot_tfce_coefficient_joint
 from rate.viz.theme import apply_theme, get_theme_color
 
@@ -192,24 +193,8 @@ def _validate_source_manifest(
     if interval != {"start": -2.0, "end": 0.0, "end_inclusive": False}:
         raise ValueError(f"Unexpected Step 7 confirmatory interval: {interval}")
 
-    output_hashes = {
-        Path(str(item["canonical_path"])).resolve(): str(item["sha256"])
-        for item in manifest.get("outputs", [])
-        if item.get("canonical_path") and item.get("sha256")
-    }
-    missing = [str(path) for path in source_output_paths if path.resolve() not in output_hashes]
-    if missing:
-        raise ValueError(f"Step 7 manifest does not identify required outputs: {missing}")
-    hash_mismatches = {
-        str(path): {
-            "manifest": output_hashes[path.resolve()],
-            "observed": _sha256(path),
-        }
-        for path in source_output_paths
-        if output_hashes[path.resolve()] != _sha256(path)
-    }
-    if hash_mismatches:
-        raise ValueError(f"Step 7 source artifact hash mismatch: {hash_mismatches}")
+    for path in source_output_paths:
+        verify_recorded_output(manifest, path)
     return {
         "run_identity": EXPECTED_RUN_ID,
         "lifecycle_status": "success",

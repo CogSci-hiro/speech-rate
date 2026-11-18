@@ -72,6 +72,14 @@ def _require_manifest_hash(
 ) -> str:
     record = manifest_outputs.get(path.resolve())
     if record is None:
+        relocated = [
+            candidate
+            for recorded_path, candidate in manifest_outputs.items()
+            if recorded_path.name == path.name
+        ]
+        if len(relocated) == 1:
+            record = relocated[0]
+    if record is None:
         raise ValueError(f"Source manifest does not identify {path.name}")
     expected = str(record.get("sha256") or "")
     observed = _sha256(path)

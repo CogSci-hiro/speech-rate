@@ -1,147 +1,139 @@
 # Pre-speech EEG and upcoming speech rate during conversation
 
-This repository contains the paper-specific event selection, behavioural
-models, sensor-space EEG inference, sensitivity analyses, and figure assembly
-for the post-review manuscript *Pre-speech EEG covaries with upcoming speech
-rate during conversation*.
+This repository contains the accepted-paper event selection, behavioural
+models, sensor-space EEG inference, retained sensitivity analyses, diagnostics,
+and supported figure renderers for *Pre-speech EEG covaries with upcoming
+speech rate during conversation*.
 
-## Versions
+## Reproduction boundary
 
-- `v0.0.0` is reserved for the pre-review submitted analysis at commit
-  `58558beb1197e339391b06a0eb7a1217f57d7c76`. The local release-preparation branch does not create this tag unless
-  a live remote tag check succeeds.
-- `v1.0.0` is reserved for the reviewed manuscript and is not created by this
-  local preparation.
-- Historical topographic-similarity, variance-partitioning, nested EEG, and
-  related workflow code remains available through the v0 history. Those
-  analyses are not evidence for the v1 manuscript.
+The accepted v1 workflow starts from preserved analysis-ready derivatives:
 
-## v1 analysis surface
+- the submitted event table and 4,747-event common-case selection;
+- manually curated IPU annotations;
+- preprocessed continuous EEG after manual ICA classification; and
+- raw BIDS paths used for identity and inventory checks.
 
-The retained v1 analyses are:
+It does **not** recreate manual annotations or ICA decisions. It therefore
+reproduces the supported paper analyses from declared derivatives, not raw
+data-to-paper. These inputs are external because they contain controlled data.
+See [docs/reproducibility.md](docs/reproducibility.md) for the exact boundary.
 
-1. Build and audit the conversational event table.
-2. Fit the behavioural adjacent-rate model and conditional lag-2 model.
-3. Extract the primary, early-baseline, and pre-onset-detrended EEG variants.
-4. Run the primary self-rate EEG model with 5,000 permutations.
-5. Run the partner-rate EEG model with 1,000 permutations.
-6. Run the retained self-rate checks with 1,000 permutations each: early
-   baseline, pre-onset detrending, duration omission, within/between
-   decomposition, previous-self-speech controls, and partner-speech overlap.
-7. Inspect descriptive leave-one-dyad-out refits.
-8. Render the manuscript figures from validated saved outputs.
-
-The frozen release targets and correction families are recorded in
-`config/cercor_release_v1_2026.yaml` and the dated decision record in
-`docs/cercor_release_permutation_decision_2026-10-12.md`. The older
-`config/cercor_self_rate_5000_extension_2026.yaml` is retained as historical
-provenance but does not select v1 release evidence.
-
-## Inputs and configuration
-
-The analyses require external DUET BIDS EEG, ICA/preprocessing products, and
-speech annotations. They are not stored in this repository. Machine-specific
-locations are configured in:
-
-- `config/config.yaml`
-- `config/cercor_revision_2026.yaml`
-- `config/cercor_self_rate_production_followups_2026.yaml`
-- `config/cercor_self_rate_partner_occupancy_sensitivity_2026.yaml`
-
-Before running anything, replace the absolute input and output paths with local
-paths. Use a new output root. The protected saved results named by the v1
-evidence index must not be overwritten.
-
-The primary analysis contains 4,747 events from 30 participants in 15 dyads.
-EEG inference uses 64 channels sampled at 64 Hz and is restricted to
-`−2 ≤ t < 0 s`. The primary self-rate model is:
+The frozen cohort is 4,747 events from 30 participants in 15 dyads. EEG is
+sampled at 64 Hz and inference is restricted to `-2 <= t < 0 s`. The primary
+self-rate model is:
 
 ```text
 EEG ~ self_rate + latency + duration_s + time_within_run + run + (1 | subject_id)
 ```
 
-Continuous EEG predictors except run are pooled population-z scores (`ddof=0`).
-Saved coefficient maps are in volts per one saved predictor SD; release figures
-convert each panel using its actual tested-predictor SD.
+Primary inference uses 5,000 permutations. Partner-rate and every retained
+secondary permutation analysis use 1,000. Leave-one-dyad-out refits are
+descriptive and produce no significance test.
 
 ## Environment
 
-The Python package is defined by `pyproject.toml` and supports Python 3.10 or
-newer. Create a clean environment rather than relying on an editable install
-from another checkout:
+The validated environment is Python 3.14.2 plus R 4.5.3 on Apple arm64.
+Pinned inventories and verification scripts are in `environment/`:
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e '.[dev]'
-python -c 'import inspect, rate; print(inspect.getfile(rate))'
+python3.14 -m venv .venv-reproduce
+.venv-reproduce/bin/pip install \
+  -r environment/requirements-reproducibility.lock.txt
+.venv-reproduce/bin/pip install --no-build-isolation --no-deps -e .
+PYTHONPATH=src .venv-reproduce/bin/python environment/verify_environment.py
+R_LIBS_USER=/absolute/path/to/isolated-R-library \
+R_LIBS_SITE=/absolute/path/to/isolated-R-library \
+  Rscript environment/verify_r_environment.R
 ```
 
-The final command must resolve inside the intended release checkout. Recorded
-historical and release-validation versions are listed in
-`docs/cercor_release_environment_2026-10-12.md`.
+Install the locked R versions into an isolated R library before the final
+command. The verifier requires non-recommended R packages to resolve from that
+library. The Python lock was rebuilt and import-tested in a fresh environment;
+the R inventory was version/import-tested locally, but the stricter isolated-
+origin check still awaits the clean R rebuild. Other operating systems are not
+yet validated.
 
-## Validation and figure generation
+## Local configuration
 
-The v1 figure command performs no model fitting and no permutations. It requires
-the exact saved 5,000-permutation primary result and exact 1,000-permutation
-milestones for all Figure 4/S2 panels, validates hashes, schedules, checkpoint
-prefixes, axes, masks, correction families, and predictor scaling, then writes
-to a new directory:
+Copy the ignored machine-local template and edit only its absolute roots:
 
 ```bash
-PYTHONPATH="$PWD/src" \
-MPLCONFIGDIR=/tmp/speech-rate-mpl \
-OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1 BLIS_NUM_THREADS=1 \
-python -m rate.cli.main cercor-figure-release-v1 \
-  --config config/cercor_revision_2026.yaml \
-  --release-config config/cercor_release_v1_2026.yaml \
-  --viz-config config/viz.yaml \
-  --output-dir /new/path/speech-rate-v1-figures
+cp config/reproducibility.example.yaml config/reproducibility.local.yaml
 ```
 
-The command refuses to overwrite an existing output directory. It creates
-Figure 4 and Figures S1–S3 plus source arrays, plotting tables, captions,
-alt text, hashes, and provenance metadata. Figure S3 remains a descriptive
-influence diagnostic; it is not a permutation analysis.
+`snapshot_root`, `evidence_root`, `annotations_root`, `raw_bids_root`,
+`ica_root`, and `saved_results_root` are read-only inputs. `work_root` and
+`output_root` must be new, disjoint locations outside the repository and every
+protected input. `r_library_root` must identify the isolated library that
+passed `environment/verify_r_environment.R`; the workflow exports it as
+`R_LIBS_USER`. The workflow rejects overlapping or symlinked destinations.
+Allow at least 50 GiB free space before a full run.
 
-Run focused validation without launching the scientific pipeline:
+## Commands
+
+Run these commands from the activated `.venv-reproduce` environment; the DAG's
+first numerical preflight verifies the exact Python and isolated R package
+versions and aborts before analysis if either environment differs.
+
+Recompute every supported v1 numerical result and figure from the declared
+starting inputs:
 
 ```bash
-PYTHONPATH="$PWD/src" pytest -p no:cacheprovider \
-  tests/unit/test_figure_2_preprocessing_comparison.py \
-  tests/unit/test_cercor_self_rate_partner_occupancy_sensitivity.py
+snakemake --cores 5 reproduce
 ```
 
-## Evidence and outputs
+This runs the primary 5,000-permutation result, the 1,000-permutation
+partner-rate and retained sensitivity results, descriptive leave-one-dyad-out
+refits, and supported figure renderers. It never copies historical fit or
+permutation outputs into the new result tree. Atomic checkpoints and validated
+manifests provide safe resumption; rerun the same command after an interruption.
+Five permutation workers, batches of five, fixed seeds, and one numerical-
+library thread per worker are frozen by the workflow.
 
-`release/v1/evidence_index.json` is the machine-readable index of the selected
-configurations, saved summaries/maps/checkpoints, correction families,
-permutation counts, source commits, and checksums. Saved analysis results live
-outside the repository under the configured revision output root. Generated
-release figures should likewise be written to a new, immutable directory and
-distributed with their generated manifest.
+Regenerate figures from the cryptographically verified saved results without
+fitting models or running permutations:
 
-The main code entry points are:
+```bash
+snakemake --cores 1 figures_from_saved_results
+```
 
-- `src/rate/cli/main.py`
-- `src/rate/cli/commands/cercor_run_behavioural.py`
-- `src/rate/cli/commands/cercor_run_self_rate_eeg.py`
-- `src/rate/cli/commands/cercor_run_partner_rate_eeg.py`
-- `src/rate/cli/commands/cercor_run_self_rate_production_followup.py`
-- `src/rate/cli/commands/cercor_run_self_rate_partner_occupancy_sensitivity.py`
-- `src/rate/cli/commands/cercor_figure_release_v1.py`
+Outputs, state records, and logs are written beneath the configured
+`output_root` and `work_root`. Historical results are never an output target.
 
-The Snakemake workflow and historical CLI commands remain available for v0
-recovery. They are not the recommended v1 release execution order.
+## What is and is not mapped
 
-## Safety
+The workflow supports the behavioural figure candidate, primary self-rate EEG
+figure candidate, Figure 4, and Figures S1-S3. The renderers validate source
+hashes, event identity, correction masks, axes, and panel-specific coefficient
+scaling. Figure 1's editable source and the exact accepted exports for the two
+candidate main figures remain unavailable. They are deliberately labelled as
+candidates rather than silently designated accepted assets. See
+[docs/accepted_asset_mapping.md](docs/accepted_asset_mapping.md).
 
-- Never run a release command against a historical output directory.
-- Never infer a release result from the newest milestone; select the exact
-  authorized permutation count.
-- Do not treat non-significance as evidence of absence or compare significance
-  status across models as a formal test.
-- Preserve the original computation commit and any later compatibility or
-  finalization commit as distinct provenance facts.
+## Versions and recovery
+
+- Pre-review v0 candidate: `58558beb1197e339391b06a0eb7a1217f57d7c76`.
+- Reviewed numerical-evidence base: `0af0fbbee7ea64fd78bd7abb549feca5a7c7ede0`.
+- The pre-review topographic-similarity, variance-partitioning, and nested EEG
+  analyses remain recoverable from v0 history; they are not v1 evidence.
+
+No release tag is created by this refactor. Restore instructions, Git bundles,
+data checksums, and dirty-state evidence are held in the preservation snapshot
+described in `REFACTOR_REPORT.md`.
+
+## Known limitations
+
+- Accepted manuscript and final submitted figure assets were unavailable, so
+  exact accepted-asset mapping is unresolved.
+- Manual ICA classification and speech annotations are declared inputs.
+- Historical manifests retain original absolute paths and dirty-producer
+  provenance; relocated snapshot files are accepted only after SHA-256 checks.
+- A full expensive recomputation has not been run in this refactor. Parsing,
+  input preparation, canonical metadata, Python environment reconstruction,
+  tests, and saved-result figure regeneration were validated. The isolated R
+  rebuild and publication-result equality remain outstanding gates.
+
+Detailed stage order, resources, validation criteria, and expected baseline
+comparisons are in [docs/reproducibility.md](docs/reproducibility.md) and
+[docs/result_reproduction_matrix.csv](docs/result_reproduction_matrix.csv).

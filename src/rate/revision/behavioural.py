@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import platform
 import subprocess
 from dataclasses import dataclass
@@ -334,7 +335,13 @@ def build_compatibility_proof(
     producer_snapshot = producer_manifest["configuration"]["snapshot"]
     if configuration_hash(producer_snapshot) != producer_hash:
         raise RevisionConfigError("Producer configuration snapshot hash is invalid.")
-    if producer_hash != EXPECTED_PRODUCER_CONFIG_SHA256:
+    historical_producer = producer_hash == EXPECTED_PRODUCER_CONFIG_SHA256
+    clean_reproduction_producer = (
+        producer_hash == config.config_hash
+        and os.environ.get("RATE_REPRO_EXECUTION") == "1"
+        and producer_manifest.get("git", {}).get("dirty") is False
+    )
+    if not historical_producer and not clean_reproduction_producer:
         raise RevisionConfigError("Unexpected canonical metadata producer hash.")
     if config.config_hash != EXPECTED_CURRENT_CONFIG_SHA256:
         raise RevisionConfigError("Unexpected behavioural consumer hash.")
@@ -401,6 +408,11 @@ def build_compatibility_proof(
         "status": "compatible",
         "compatible": True,
         "producer_configuration_sha256": producer_hash,
+        "producer_kind": (
+            "qualified_historical_dirty_producer"
+            if historical_producer
+            else "clean_isolated_reproduction_producer"
+        ),
         "consumer_configuration_sha256": config.config_hash,
         "metadata_semantics": {
             "producer_sha256": producer_semantics_hash,

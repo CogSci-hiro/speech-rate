@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 from rate.revision.metadata import event_id_set_hash, ordered_id_hash
+from rate.revision.provenance import verify_recorded_output
 from rate.viz.behavioural import (
     _build_dyad_palette,
     _plot_subject_median_rainplot,
@@ -155,28 +156,8 @@ def _validate_source_manifest(
     if mismatches:
         raise ValueError(f"Behavioural event identity disagrees with source manifest: {mismatches}")
 
-    output_hashes = {
-        Path(str(item["canonical_path"])).resolve(): str(item["sha256"])
-        for item in manifest.get("outputs", [])
-        if item.get("canonical_path") and item.get("sha256")
-    }
-    missing_outputs = [
-        str(path)
-        for path in source_output_paths
-        if path.resolve() not in output_hashes
-    ]
-    if missing_outputs:
-        raise ValueError(f"Source manifest does not identify required outputs: {missing_outputs}")
-    hash_mismatches = {
-        str(path): {
-            "manifest": output_hashes[path.resolve()],
-            "observed": _sha256(path),
-        }
-        for path in source_output_paths
-        if output_hashes[path.resolve()] != _sha256(path)
-    }
-    if hash_mismatches:
-        raise ValueError(f"Source artifact hash mismatch: {hash_mismatches}")
+    for path in source_output_paths:
+        verify_recorded_output(manifest, path)
     return {
         "run_identity": str(manifest.get("run_identity", "")),
         "lifecycle_status": "success",

@@ -39,6 +39,7 @@ from rate.revision.metadata import (
     ordered_id_hash,
 )
 from rate.revision.paths import RevisionOutputGuard
+from rate.revision.identity import RevisionRunSpec, RunLevel, build_run_identity
 from rate.revision.permutation import (
     build_permutation_blocks,
     generate_permutation_schedule,
@@ -142,15 +143,45 @@ def default_input_paths(base_config_path: Path | str) -> CrossedInputPaths:
     if base.config_hash != BASE_CONFIG_SHA256:
         raise RevisionConfigError("Base revision configuration identity changed.")
     root = Path(base.revision["paths"]["revised_output_root"])
-    metadata_root = root / "development_only" / METADATA_RUN_ID
-    epoch_root = root / "development_only" / EPOCH_RUN_ID
+    reproduction = os.environ.get("RATE_REPRO_EXECUTION") == "1"
+    metadata_run_id = (
+        build_run_identity(
+            base,
+            RevisionRunSpec(
+                analysis_name="canonical_metadata",
+                preprocessing_variant="primary_no_epoch_correction",
+                sample_id="common_case",
+                model_or_contrast_id="predictor_metadata_only",
+                permutation_level=RunLevel.DEVELOPMENT,
+            ),
+        )
+        if reproduction
+        else METADATA_RUN_ID
+    )
+    epoch_run_id = (
+        build_run_identity(
+            base,
+            RevisionRunSpec(
+                analysis_name="epoch_extraction",
+                preprocessing_variant="primary_no_epoch_correction",
+                sample_id="common_case",
+                model_or_contrast_id="result_independent_epochs",
+                permutation_level=RunLevel.DEVELOPMENT,
+            ),
+        )
+        if reproduction
+        else EPOCH_RUN_ID
+    )
+    metadata_root = root / "development_only" / metadata_run_id
+    epoch_root = root / "development_only" / epoch_run_id
+    events_path = Path(os.environ.get("RATE_REPRO_EVENTS_PATH", str(EVENTS_PATH)))
     return CrossedInputPaths(
-        canonical=metadata_root / "outputs" / f"{METADATA_RUN_ID}__canonical_metadata.parquet",
-        epoch_index=epoch_root / "outputs" / f"{EPOCH_RUN_ID}__ordered_epoch_index.parquet",
-        epoch_validation=epoch_root / "outputs" / f"{EPOCH_RUN_ID}__transformation_validation.json",
-        epoch_manifest=epoch_root / "manifests" / f"{EPOCH_RUN_ID}__run_provenance_manifest.json",
-        source_inventory=epoch_root / "outputs" / f"{EPOCH_RUN_ID}__source_continuous_inventory.json",
-        events=EVENTS_PATH,
+        canonical=metadata_root / "outputs" / f"{metadata_run_id}__canonical_metadata.parquet",
+        epoch_index=epoch_root / "outputs" / f"{epoch_run_id}__ordered_epoch_index.parquet",
+        epoch_validation=epoch_root / "outputs" / f"{epoch_run_id}__transformation_validation.json",
+        epoch_manifest=epoch_root / "manifests" / f"{epoch_run_id}__run_provenance_manifest.json",
+        source_inventory=epoch_root / "outputs" / f"{epoch_run_id}__source_continuous_inventory.json",
+        events=events_path,
     )
 
 

@@ -6,7 +6,8 @@ import copy
 import hashlib
 import json
 import math
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -57,6 +58,8 @@ class RevisionConfig:
     data: Mapping[str, Any]
     config_hash: str
     structure_hash: str
+    operational_overrides: Mapping[str, Any] = field(default_factory=dict)
+    source_data: Mapping[str, Any] | None = None
 
     @property
     def revision(self) -> Mapping[str, Any]:
@@ -65,7 +68,67 @@ class RevisionConfig:
 
     def snapshot(self) -> dict[str, Any]:
         """Return a defensive copy suitable for provenance serialization."""
-        return copy.deepcopy(dict(self.data))
+        source = self.source_data if self.source_data is not None else self.data
+        return copy.deepcopy(dict(source))
+
+
+def _is_relative_to(path: Path, parent: Path) -> bool:
+    try:
+        path.relative_to(parent)
+    except ValueError:
+        return False
+    return True
+
+
+def _effective_configuration(raw: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Apply the opt-in output relocation used by the isolated v1 workflow.
+
+    The frozen source file and its hash remain the scientific configuration
+    identity.  Only the machine-specific output root is replaced, and the
+    replacement is recorded explicitly in every manifest snapshot.
+    """
+    effective = copy.deepcopy(dict(raw))
+    requested = os.environ.get("RATE_REPRO_OUTPUT_ROOT")
+    if not requested:
+        return effective, {}
+
+    output_root = Path(requested).expanduser().resolve(strict=False)
+    if not output_root.is_absolute() or output_root.name != REVISION_ID:
+        raise RevisionConfigError(
+            f"RATE_REPRO_OUTPUT_ROOT must be an absolute path ending in {REVISION_ID!r}."
+        )
+    if output_root.exists() and output_root.is_symlink():
+        raise RevisionConfigError("RATE_REPRO_OUTPUT_ROOT may not be a symlink.")
+
+    protected_text = os.environ.get("RATE_REPRO_PROTECTED_ROOTS", "")
+    protected = [
+        Path(value).expanduser().resolve(strict=False)
+        for value in protected_text.split(os.pathsep)
+        if value
+    ]
+    repository_text = os.environ.get("RATE_REPRO_REPOSITORY_ROOT")
+    if not protected or not repository_text:
+        raise RevisionConfigError(
+            "Output relocation requires RATE_REPRO_PROTECTED_ROOTS and "
+            "RATE_REPRO_REPOSITORY_ROOT so isolation can be checked."
+        )
+    repository = Path(repository_text).expanduser().resolve(strict=False)
+    forbidden = [repository, *protected]
+    for root in forbidden:
+        if _is_relative_to(output_root, root) or _is_relative_to(root, output_root):
+            raise RevisionConfigError(
+                f"Reproduction output root overlaps a protected path: {root}"
+            )
+
+    original = str(effective[REVISION_ID]["paths"]["revised_output_root"])
+    effective[REVISION_ID]["paths"]["revised_output_root"] = str(output_root)
+    return effective, {
+        "kind": "isolated_reproduction_output_root",
+        "environment_variable": "RATE_REPRO_OUTPUT_ROOT",
+        "frozen_source_value": original,
+        "effective_value": str(output_root),
+        "scientific_settings_changed": False,
+    }
 
 
 def canonical_json(payload: Mapping[str, Any]) -> str:
@@ -147,12 +210,16 @@ def load_cercor_revision_config(
             f"(expected {FROZEN_STRUCTURE_SHA256}, got {structure_hash}). "
             "A field is missing, unknown, reordered in a scientific list, or has the wrong type."
         )
-    _validate_scientific_invariants(raw[REVISION_ID])
+    source_hash = configuration_hash(raw)
+    effective, operational_overrides = _effective_configuration(raw)
+    _validate_scientific_invariants(effective[REVISION_ID])
     return RevisionConfig(
         source_path=source_path,
-        data=copy.deepcopy(raw),
-        config_hash=configuration_hash(raw),
+        data=effective,
+        config_hash=source_hash,
         structure_hash=structure_hash,
+        operational_overrides=operational_overrides,
+        source_data=copy.deepcopy(raw),
     )
 
 

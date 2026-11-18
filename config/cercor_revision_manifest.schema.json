@@ -75,7 +75,8 @@
         "path": {"type": "string", "minLength": 1},
         "snapshot": {"type": "object"},
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "structure_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        "structure_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "operational_overrides": {"type": "object"}
       }
     },
     "invocation": {

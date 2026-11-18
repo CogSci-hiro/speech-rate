@@ -20,8 +20,8 @@ import pandas as pd
 
 from rate.cli.commands.cercor_run_crossed_eeg import _write_diagnostics
 from rate.cli.commands.cercor_run_self_rate_eeg import (
-    STEP7_DEFINITIVE_RUN_ID,
     _parallel_batch_evaluator,
+    step7_run_identity,
 )
 from rate.cli.commands.cercor_run_self_rate_production_followup import (
     _run_paths as production_followup_paths,
@@ -52,6 +52,7 @@ from rate.revision.eeg_gatekeeper import (
 from rate.revision.epochs import load_and_validate_canonical_metadata, numeric_array_hash
 from rate.revision.metadata import event_id_set_hash, ordered_id_hash
 from rate.revision.paths import RevisionOutputGuard
+from rate.revision.identity import RunLevel
 from rate.revision.permutation import (
     SCHEDULE_ALGORITHM,
     fit_reduced_model_state,
@@ -193,15 +194,16 @@ def _pearson(left: np.ndarray, right: np.ndarray) -> float | None:
 
 
 def _primary_paths(base) -> tuple[Path, Path]:
+    primary_run_id = step7_run_identity(base, RunLevel.DEFINITIVE)
     root = (
         Path(base.revision["paths"]["revised_output_root"])
         / "definitive"
-        / STEP7_DEFINITIVE_RUN_ID
+        / primary_run_id
         / "outputs"
     )
     return (
-        root / f"{STEP7_DEFINITIVE_RUN_ID}__self_rate_sensor_time_maps.npz",
-        root / f"{STEP7_DEFINITIVE_RUN_ID}__self_rate_gatekeeper_summary.json",
+        root / f"{primary_run_id}__self_rate_sensor_time_maps.npz",
+        root / f"{primary_run_id}__self_rate_gatekeeper_summary.json",
     )
 
 

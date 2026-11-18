@@ -16,8 +16,8 @@ import pandas as pd
 
 from rate.cli.commands.cercor_run_crossed_eeg import _write_diagnostics
 from rate.cli.commands.cercor_run_self_rate_eeg import (
-    STEP7_DEFINITIVE_RUN_ID,
     _parallel_batch_evaluator,
+    step7_run_identity,
 )
 from rate.revision import build_permutation_blocks, generate_permutation_schedule
 from rate.revision.config import RevisionConfigError, configuration_hash, load_cercor_revision_config
@@ -42,6 +42,7 @@ from rate.revision.eeg_gatekeeper import (
 from rate.revision.epochs import load_and_validate_canonical_metadata, numeric_array_hash
 from rate.revision.metadata import event_id_set_hash, ordered_id_hash
 from rate.revision.paths import RevisionOutputGuard
+from rate.revision.identity import RunLevel
 from rate.revision.permutation import (
     SCHEDULE_ALGORITHM,
     fit_reduced_model_state,
@@ -83,8 +84,6 @@ OUTPUT_NAMES = (
     "influence_diagnostics.json",
     "summary.json",
 )
-PRIMARY_MAPS_NAME = f"{STEP7_DEFINITIVE_RUN_ID}__self_rate_sensor_time_maps.npz"
-PRIMARY_SUMMARY_NAME = f"{STEP7_DEFINITIVE_RUN_ID}__self_rate_gatekeeper_summary.json"
 
 
 def add_subparser(subparsers) -> ArgumentParser:
@@ -363,8 +362,9 @@ def _run_influence_diagnostics(
     primary_root: Path,
     numerical: Mapping[str, Any],
 ) -> Mapping[str, Any]:
-    maps_path = primary_root / "outputs" / PRIMARY_MAPS_NAME
-    summary_path = primary_root / "outputs" / PRIMARY_SUMMARY_NAME
+    primary_run_id = primary_root.name
+    maps_path = primary_root / "outputs" / f"{primary_run_id}__self_rate_sensor_time_maps.npz"
+    summary_path = primary_root / "outputs" / f"{primary_run_id}__self_rate_gatekeeper_summary.json"
     if not maps_path.is_file() or not summary_path.is_file():
         raise RevisionConfigError("Completed definitive Step 7 maps are unavailable.")
     with np.load(maps_path, allow_pickle=False) as stored:
@@ -758,10 +758,11 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
                     )
                 influence = json.loads(influence_path.read_text(encoding="utf-8"))
             else:
+                primary_run_id = step7_run_identity(base, RunLevel.DEFINITIVE)
                 primary_root = (
                     Path(base.revision["paths"]["revised_output_root"])
                     / "definitive"
-                    / STEP7_DEFINITIVE_RUN_ID
+                    / primary_run_id
                 )
                 influence = _run_influence_diagnostics(
                     base=base,

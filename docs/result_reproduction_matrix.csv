@@ -1,0 +1,22 @@
+output_id,authoritative_target,workflow_source,implementation_status,validation_status,remaining_blocker
+sample_definition,"4747 events; 30 participants; 15 dyads; 64 channels; 64 Hz; -2<=t<0",prepare_inputs + canonical_metadata,implemented_and_tested,"exact counts and ordered hash reproduced",none
+behavioural_primary,"beta=.0397832; profile CI [.0042288,.0764234]; LRT p=.0291592",cercor-run-behavioural,implemented_awaiting_full_recomputation,"saved-result source/hash and R versions validated",expensive model rerun not performed
+behavioural_lag2,"N=4642; adjacent beta=.0426225; conditional LRT p=.0175827",cercor-run-behavioural,implemented_awaiting_full_recomputation,"design/event identity covered by canonical metadata",expensive model rerun not performed
+partner_rate_eeg,"B=1000; min corrected p=.7342657; 0 nodes",cercor-run-partner-rate-eeg,implemented_awaiting_full_recomputation,"DAG/target/config dry-run validated",1000 permutations not rerun
+primary_self_rate_eeg,"B=5000; min corrected p=.0115977; 286 nodes; -1.046875 to -.296875 s",cercor-run-self-rate-eeg,implemented_awaiting_full_recomputation,"DAG/target/config and saved arrays validated",5000 permutations not rerun
+early_baseline,"B=1000; min corrected p=.0089910; 597 nodes",cercor-run-self-rate-eeg sensitivity,implemented_awaiting_full_recomputation,"exact saved milestone renders and validates",1000 permutations not rerun
+preonset_detrend,"B=1000; min corrected p=.0009990; 1035 nodes",cercor-run-self-rate-eeg sensitivity,implemented_awaiting_full_recomputation,"exact saved milestone renders and validates",1000 permutations not rerun
+duration_omitted,"B=1000; min corrected p=.0199800; 373 nodes",cercor-run-self-rate-production-followup,implemented_awaiting_full_recomputation,"exact saved milestone renders and validates",1000 permutations not rerun
+within_between,"B=1000; adjusted min p=.0139860; tested SD=1.4224886346797174",cercor-run-self-rate-production-followup,implemented_awaiting_full_recomputation,"panel-specific SD preserved and saved source validated",1000 permutations not rerun
+previous_speech_controls,"N=4657; B=1000; adjusted min p=.0059940; tested SD=1.4256907572040687",cercor-run-self-rate-production-followup,implemented_awaiting_full_recomputation,"panel-specific SD preserved and saved source validated",1000 permutations not rerun
+partner_speech_overlap,"B=1000 total; min p=.0169830; 276 nodes",cercor-run-self-rate-partner-occupancy-sensitivity,implemented_awaiting_full_recomputation,"compatibility provenance and exact saved source retained",1000-total extension not rerun
+leave_one_dyad_out,"15 descriptive refits; no significance tests",followup influence diagnostics,implemented_awaiting_full_recomputation,"saved diagnostic rendered and visually inspected",15 refits not rerun
+figure_1,"setup/event/EEG schematic",none,blocked,not_available,"editable source and accepted export unavailable"
+figure_2,"behavioural panels",cercor-figure-1-behavioural,implemented_and_tested,"saved sources hash-verified; output visually inspected",exact accepted export unavailable
+figure_3,"primary signed partial-t figure",cercor-figure-2-self-rate,implemented_and_tested,"plotting NPZ byte-identical to both preserved outputs; visually inspected",exact accepted export unavailable
+figure_4,"six 1000-permutation robustness panels",cercor-figure-release-v1,implemented_and_tested,"all source hashes/counts/SDs validated; visually inspected",exact accepted export unavailable
+figure_s1,"primary 5000-permutation coefficient map",cercor-figure-release-v1,implemented_and_tested,"source hashes/count/scaling validated",exact accepted export unavailable
+figure_s2,"six 1000-permutation coefficient maps",cercor-figure-release-v1,implemented_and_tested,"source hashes/counts/panel SDs validated",exact accepted export unavailable
+figure_s3,"descriptive leave-one-dyad-out diagnostics",cercor-figure-release-v1,implemented_and_tested,"15-dyad source validated and visually inspected",exact accepted export unavailable
+accepted_package,"accepted manuscript/supplement/captions/tables/final figure exports",not_applicable,blocked,not_available,"accepted package unavailable"
+historical_v0_analyses,"topographic similarity; variance partition; nested EEG",v0 history,v0_only,"recoverable from verified v0 candidate/history",not current v1 evidence

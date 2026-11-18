@@ -108,6 +108,43 @@ def sha256_file(path: Path, *, chunk_size: int = 1024 * 1024) -> str:
     return digest.hexdigest()
 
 
+def recorded_output_hash(manifest: Mapping[str, Any], path: Path | str) -> str:
+    """Find an output hash after a preservation snapshot relocates its root.
+
+    Historical manifests retain their original absolute canonical paths.  An
+    exact path match is preferred; a unique filename match is accepted only
+    because the observed file is then verified against the recorded SHA-256.
+    """
+    requested = Path(path).resolve()
+    records = [
+        (Path(str(item.get("canonical_path") or item.get("path"))).resolve(), str(item["sha256"]))
+        for item in manifest.get("outputs", [])
+        if (item.get("canonical_path") or item.get("path")) and item.get("sha256")
+    ]
+    exact = [digest for recorded, digest in records if recorded == requested]
+    if len(exact) == 1:
+        return exact[0]
+    by_name = [digest for recorded, digest in records if recorded.name == requested.name]
+    if len(by_name) != 1:
+        raise ValueError(
+            f"Manifest does not identify {requested.name} uniquely after root relocation."
+        )
+    return by_name[0]
+
+
+def verify_recorded_output(manifest: Mapping[str, Any], path: Path | str) -> str:
+    """Verify a manifest output at its original or relocated absolute path."""
+    candidate = Path(path)
+    expected = recorded_output_hash(manifest, candidate)
+    observed = sha256_file(candidate)
+    if observed != expected:
+        raise ValueError(
+            f"Source artifact hash mismatch for {candidate}: "
+            f"expected={expected}, observed={observed}"
+        )
+    return observed
+
+
 def identify_input(path: Path | str, *, force_hash: bool = False) -> InputIdentity:
     """Identify an input cryptographically or with explicit metadata-only identity."""
     supplied = Path(path).expanduser()
@@ -266,6 +303,7 @@ def base_manifest_payload(
             "snapshot": config.snapshot(),
             "sha256": config.config_hash,
             "structure_sha256": config.structure_hash,
+            "operational_overrides": dict(config.operational_overrides),
         },
         "invocation": {
             "command": command,
@@ -492,7 +530,10 @@ class RevisionManifestSession:
 
     def _validate_protected_paths(self) -> None:
         snapshot = self.payload["configuration"]["snapshot"][REVISION_ID]
-        configured_paths = snapshot["paths"]
+        configured_paths = dict(snapshot["paths"])
+        override = self.payload["configuration"].get("operational_overrides") or {}
+        if override.get("kind") == "isolated_reproduction_output_root":
+            configured_paths["revised_output_root"] = override["effective_value"]
         guard = RevisionOutputGuard(
             Path(configured_paths["revised_output_root"]),
             namespace=configured_paths["revision_namespace"],

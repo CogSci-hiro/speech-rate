@@ -61,6 +61,10 @@ def _recorded_outputs(manifest: Mapping[str, Any]) -> dict[Path, str]:
 def _require_hash(path: Path, records: Mapping[Path, str]) -> str:
     observed = _sha256(path)
     expected = records.get(path.resolve())
+    if expected is None:
+        relocated = [digest for recorded, digest in records.items() if recorded.name == path.name]
+        if len(relocated) == 1:
+            expected = relocated[0]
     if expected is None or observed != expected:
         raise ValueError(f"Saved-output hash mismatch or missing record: {path}")
     return observed

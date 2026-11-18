@@ -8,6 +8,7 @@ from dataclasses import replace
 import json
 import logging
 import multiprocessing as mp
+import os
 import time
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
@@ -80,6 +81,7 @@ from rate.revision.self_rate_permutation_extension import (
     qualify_parent_checkpoint,
     snapshot_historical_run,
 )
+from rate.revision.identity import build_run_identity
 
 LOGGER = logging.getLogger(__name__)
 REQUIRES_CONFIG = False
@@ -168,6 +170,25 @@ AUTHORIZED_STEP8_RESUME_SOURCE_COMMIT = "4a2a17920552b05744fafacae23ff198e301647
 _PARALLEL_WORKER_STATE: dict[str, Any] | None = None
 
 
+def step7_run_identity(revision_config, level: RunLevel) -> str:
+    """Return the Step-7 identity for the supplied frozen config snapshot."""
+    if (
+        level is RunLevel.DEFINITIVE
+        and os.environ.get("RATE_REPRO_EXECUTION") != "1"
+    ):
+        return STEP7_DEFINITIVE_RUN_ID
+    return build_run_identity(
+        revision_config,
+        RevisionRunSpec(
+            analysis_name="self_rate_eeg_gatekeeper",
+            preprocessing_variant="primary_no_epoch_correction",
+            sample_id="common_case_4747_negative_time_64x128",
+            model_or_contrast_id="self_rate_partial_t_two_sided_tfce",
+            permutation_level=level,
+        ),
+    )
+
+
 def add_subparser(subparsers) -> ArgumentParser:
     parser = subparsers.add_parser(
         "cercor-run-self-rate-eeg",
@@ -177,6 +198,7 @@ def add_subparser(subparsers) -> ArgumentParser:
     parser.add_argument("--canonical-metadata")
     parser.add_argument("--epoch-index")
     parser.add_argument("--epoch-validation")
+    parser.add_argument("--epoch-manifest")
     parser.add_argument(
         "--preprocessing-variant",
         choices=("primary_no_epoch_correction", *SENSITIVITY_VARIANTS),
@@ -276,10 +298,29 @@ def _validate_sensitivity_producer(
     payload = json.loads(producer_manifest_path.read_text(encoding="utf-8"))
     validate_manifest_payload(payload)
     expected_run_id = SENSITIVITY_EPOCH_RUNS[variant]
+    reproduced_run_id = build_run_identity(
+        revision_config,
+        RevisionRunSpec(
+            analysis_name="epoch_extraction",
+            preprocessing_variant=variant,
+            sample_id="common_case",
+            model_or_contrast_id="result_independent_epochs",
+            permutation_level=RunLevel.DEVELOPMENT,
+        ),
+    )
+    historical_identity = (
+        payload.get("run_identity") == expected_run_id
+        and payload.get("configuration", {}).get("sha256")
+        == SENSITIVITY_PRODUCER_CONFIG_SHA256
+    )
+    reproduced_identity = (
+        payload.get("run_identity") == reproduced_run_id
+        and payload.get("configuration", {}).get("sha256")
+        == revision_config.config_hash
+        and os.environ.get("RATE_REPRO_EXECUTION") == "1"
+    )
     if (
-        payload.get("run_identity") != expected_run_id
-        or payload.get("configuration", {}).get("sha256")
-        != SENSITIVITY_PRODUCER_CONFIG_SHA256
+        not (historical_identity or reproduced_identity)
         or payload.get("lifecycle", {}).get("status") != "success"
         or not payload.get("lifecycle", {}).get("complete")
     ):
@@ -287,14 +328,20 @@ def _validate_sensitivity_producer(
             f"Historical {variant} producer identity or completion changed."
         )
     producer_git = payload.get("git", {})
-    if (
-        producer_git.get("commit_hash") != SENSITIVITY_PRODUCER_DIRTY_COMMIT
-        or producer_git.get("dirty") is not True
-        or tuple(producer_git.get("dirty_files", ()))
-        != SENSITIVITY_PRODUCER_DIRTY_FILES
-    ):
+    historical_dirty_producer = (
+        producer_git.get("commit_hash") == SENSITIVITY_PRODUCER_DIRTY_COMMIT
+        and producer_git.get("dirty") is True
+        and tuple(producer_git.get("dirty_files", ()))
+        == SENSITIVITY_PRODUCER_DIRTY_FILES
+    )
+    clean_reproduction_producer = (
+        producer_git.get("dirty") is False
+        and os.environ.get("RATE_REPRO_EXECUTION") == "1"
+    )
+    if not historical_dirty_producer and not clean_reproduction_producer:
         raise RevisionConfigError(
-            f"Historical {variant} dirty-producer record changed."
+            f"{variant} producer is neither the qualified historical artifact nor "
+            "a clean isolated reproduction artifact."
         )
     old_revision = payload["configuration"]["snapshot"]["cercor_revision_2026"]
     current = revision_config.revision
@@ -361,12 +408,16 @@ def _validate_sensitivity_producer(
     ):
         raise RevisionConfigError("Frozen early baseline is not exactly 33 samples.")
     return {
-        "status": "qualified_with_recorded_dirty_producer_limitation",
+        "status": (
+            "qualified_with_recorded_dirty_producer_limitation"
+            if historical_dirty_producer
+            else "qualified_clean_reproduction_producer"
+        ),
         "producer_manifest": str(producer_manifest_path),
         "producer_configuration_sha256": SENSITIVITY_PRODUCER_CONFIG_SHA256,
         "producer_git_commit": SENSITIVITY_PRODUCER_DIRTY_COMMIT,
-        "producer_git_dirty": True,
-        "producer_dirty_files": list(SENSITIVITY_PRODUCER_DIRTY_FILES),
+        "producer_git_dirty": bool(producer_git.get("dirty")),
+        "producer_dirty_files": list(producer_git.get("dirty_files", ())),
         "producer_dirty_state_reconciled_in_later_commit": (
             SENSITIVITY_PRODUCER_RECONCILIATION_COMMIT
         ),
@@ -374,6 +425,8 @@ def _validate_sensitivity_producer(
             "The transformed epochs were produced from a recorded dirty worktree; "
             "actual artifacts and all relevant frozen settings qualify, but upstream "
             "production provenance is not relabelled clean."
+            if historical_dirty_producer
+            else "none; exact frozen transformed-array hashes were reproduced by a clean v1 descendant"
         ),
         "relevant_configuration_sha256": configuration_hash(relevant),
         "verified_output_count": checked,
@@ -663,16 +716,7 @@ def _validate_completed_intermediate_manifest(
     revision_config, revision_root: Path
 ) -> Mapping[str, Any]:
     """Require the successful frozen intermediate run before definitive inference."""
-    spec = RevisionRunSpec(
-        analysis_name="self_rate_eeg_gatekeeper",
-        preprocessing_variant="primary_no_epoch_correction",
-        sample_id="common_case_4747_negative_time_64x128",
-        model_or_contrast_id="self_rate_partial_t_two_sided_tfce",
-        permutation_level=RunLevel.INTERMEDIATE,
-    )
-    from rate.revision.identity import build_run_identity
-
-    run_identity = build_run_identity(revision_config, spec)
+    run_identity = step7_run_identity(revision_config, RunLevel.INTERMEDIATE)
     manifest_path = (
         revision_root
         / RunLevel.INTERMEDIATE.directory_name
@@ -729,12 +773,13 @@ def _validate_completed_step7_definitive_manifest(
     revision_config, revision_root: Path
 ) -> Mapping[str, Any]:
     """Prove the completed Step 7 run remains intact and scientifically compatible."""
+    run_identity = step7_run_identity(revision_config, RunLevel.DEFINITIVE)
     manifest_path = (
         revision_root
         / RunLevel.DEFINITIVE.directory_name
-        / STEP7_DEFINITIVE_RUN_ID
+        / run_identity
         / "manifests"
-        / f"{STEP7_DEFINITIVE_RUN_ID}__run_provenance_manifest.json"
+        / f"{run_identity}__run_provenance_manifest.json"
     )
     if not manifest_path.is_file():
         raise RevisionConfigError(
@@ -743,9 +788,13 @@ def _validate_completed_step7_definitive_manifest(
     payload = json.loads(manifest_path.read_text(encoding="utf-8"))
     validate_manifest_payload(payload)
     if (
-        payload.get("run_identity") != STEP7_DEFINITIVE_RUN_ID
+        payload.get("run_identity") != run_identity
         or payload.get("configuration", {}).get("sha256")
-        != STEP7_DEFINITIVE_CONFIG_SHA256
+        != (
+            revision_config.config_hash
+            if os.environ.get("RATE_REPRO_EXECUTION") == "1"
+            else STEP7_DEFINITIVE_CONFIG_SHA256
+        )
         or payload.get("scientific_design", {}).get("permutation_count") != 5000
         or payload.get("lifecycle", {}).get("status") != "success"
         or not payload.get("lifecycle", {}).get("complete")
@@ -795,8 +844,12 @@ def _validate_completed_step7_definitive_manifest(
     return {
         "status": "ok",
         "manifest_path": str(manifest_path),
-        "run_identity": STEP7_DEFINITIVE_RUN_ID,
-        "configuration_sha256": STEP7_DEFINITIVE_CONFIG_SHA256,
+        "run_identity": run_identity,
+        "configuration_sha256": (
+            revision_config.config_hash
+            if os.environ.get("RATE_REPRO_EXECUTION") == "1"
+            else STEP7_DEFINITIVE_CONFIG_SHA256
+        ),
         "permutation_count": 5000,
         "recorded_output_count": len(recorded_outputs),
         "all_recorded_output_hashes_match": True,
@@ -1262,6 +1315,12 @@ def run_rate_eeg_gatekeeper(
         validation_path = (
             Path(args.epoch_validation) if args.epoch_validation else default_validation
         )
+        supplied_epoch_manifest = getattr(args, "epoch_manifest", None)
+        producer_manifest = (
+            Path(supplied_epoch_manifest)
+            if supplied_epoch_manifest
+            else producer_manifest
+        )
         canonical = load_and_validate_canonical_metadata(canonical_path)
         epoch_index = pd.read_parquet(epoch_index_path)
         transformation = json.loads(validation_path.read_text(encoding="utf-8"))
@@ -1474,13 +1533,19 @@ def run_rate_eeg_gatekeeper(
             print(json.dumps(display, indent=2, sort_keys=True))
             return 0 if plan.qualifies else 1
         plan.require_safe()
-        if (
-            plan.git_state.dirty
-            or plan.git_state.branch != "revision/cercor-major-2026"
-        ):
+        if plan.git_state.dirty:
             raise RevisionConfigError(
-                "Study EEG execution requires the clean revision branch."
+                "Study EEG execution requires a clean checkout."
             )
+        if plan.git_state.branch != "revision/cercor-major-2026":
+            if os.environ.get("RATE_REPRO_EXECUTION") != "1":
+                raise RevisionConfigError(
+                    "Study EEG execution outside the historical revision branch "
+                    "requires the isolated reproduction workflow."
+                )
+            from rate.reproducibility import assert_isolated_v1_checkout
+
+            assert_isolated_v1_checkout(Path.cwd())
         outputs = _output_mapping(plan.output_paths, output_names)
         tested_predictor = str(primary["tested_predictor"])
         fixed_effects = (

@@ -1,0 +1,26 @@
+reproducibility:
+  schema_version: 1
+
+  # Verified preservation snapshot. This remains read-only.
+  snapshot_root: "/Volumes/workdata/archive/speech-rate-preservation-20261118"
+  evidence_root: "/Volumes/workdata/archive/speech-rate-preservation-20261118/evidence/speech-rate-finalising"
+  annotations_root: "/Volumes/workdata/archive/speech-rate-preservation-20261118/inputs/hyperscanning-working-annotations"
+  raw_bids_root: "/Volumes/workdata/archive/speech-rate-preservation-20261118/inputs/hyperscanning-bids"
+  ica_root: "/Volumes/workdata/archive/speech-rate-preservation-20261118/inputs/precomputed_ica"
+  saved_results_root: "/Volumes/workdata/archive/speech-rate-preservation-20261118/evidence/speech-rate-finalising/cercor_revision_2026"
+
+  # Replace both paths with new, empty, authorized locations on a native
+  # filesystem. They must be disjoint from the repository and all inputs.
+  work_root: "/path/to/speech-rate-v1-work"
+  output_root: "/path/to/speech-rate-v1-output"
+
+  # Existing isolated library populated with the exact versions in
+  # environment/r-packages-reproducibility.lock.tsv.
+  r_library_root: "/path/to/speech-rate-v1-R-library"
+
+  resources:
+    permutation_workers: 5
+    permutation_batch_size: 5
+    memory_mb_per_worker: 4096
+    primary_runtime_hours: 80
+    secondary_runtime_hours_each: 18
