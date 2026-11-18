@@ -21,7 +21,7 @@ for (index in seq_len(nrow(packages))) {
   if (!requireNamespace(package, quietly = TRUE)) {
     stop(sprintf("Missing R package %s (expected version %s)", package, expected))
   }
-  observed <- as.character(utils::packageVersion(package))
+  observed <- utils::packageDescription(package, fields = "Version")
   if (observed != expected) {
     stop(sprintf("%s: expected %s, observed %s", package, expected, observed))
   }

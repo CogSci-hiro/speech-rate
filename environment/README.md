@@ -13,9 +13,22 @@ PYTHONPATH=src .venv-reproduce/bin/python environment/verify_environment.py
 
 `r-packages-reproducibility.lock.tsv` records the exact R package closure used
 by the behavioural gatekeeper. The versions are historically evidenced and
-were re-checked in the local R 4.5.3 installation. They are not a claim that a
-particular CRAN snapshot will retain source tarballs forever. Install these
-versions in an isolated R library, then run:
+were re-checked in the local R 4.5.3 installation. Build them from exact CRAN
+source versions into a new empty library and source cache with:
+
+```bash
+mkdir -p /absolute/path/to/isolated-R-library \
+  /absolute/path/to/R-source-cache
+Rscript environment/install_r_environment.R \
+  /absolute/path/to/isolated-R-library \
+  /absolute/path/to/R-source-cache
+```
+
+The installer selects CRAN Archive when the current repository has advanced,
+checks each source and installed version, records every source URL and SHA-256
+in `r_environment_manifest.json`, and invokes the strict verifier. The source
+cache and manifest should be retained with the run. An existing non-empty
+library is rejected to prevent mixed environments. To recheck it independently:
 
 ```bash
 R_LIBS_USER=/absolute/path/to/isolated-R-library \
