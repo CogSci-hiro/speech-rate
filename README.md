@@ -33,7 +33,7 @@ descriptive and produce no significance test.
 
 ## Environment
 
-The validated environment is Python 3.14.2 plus R 4.5.3 on Apple arm64.
+The validated environment is Python 3.14.0 plus R 4.5.3 on Apple arm64.
 Pinned inventories and verification scripts are in `environment/`:
 
 ```bash

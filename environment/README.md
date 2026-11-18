@@ -1,6 +1,6 @@
 # Reproduction environments
 
-The accepted-v1 workflow was validated on macOS arm64 with Python 3.14.2 and
+The accepted-v1 workflow was validated on macOS arm64 with Python 3.14.0 and
 R 4.5.3. `requirements-reproducibility.lock.txt` is the exact Python package
 inventory used for the bounded validation. Create a clean environment with:
 

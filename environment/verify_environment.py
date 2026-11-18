@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import platform
 from pathlib import Path
 
 import rate
@@ -16,6 +17,12 @@ EXPECTED = {
     "snakemake": "9.17.2",
     "statsmodels": "0.14.6",
 }
+
+EXPECTED_PYTHON = "3.14.0"
+if platform.python_version() != EXPECTED_PYTHON:
+    raise SystemExit(
+        f"Python: expected {EXPECTED_PYTHON}, observed {platform.python_version()}"
+    )
 
 for package, expected in EXPECTED.items():
     observed = importlib.metadata.version(package)

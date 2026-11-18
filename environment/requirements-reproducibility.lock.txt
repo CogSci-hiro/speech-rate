@@ -1,4 +1,4 @@
-# Python 3.14.2 environment validated on macOS arm64 on 2026-11-18.
+# Python 3.14.0 environment recorded by the protected EEG manifests and validated on macOS arm64.
 # Project code is installed separately with: pip install --no-deps -e .
 annotated-types==0.7.0
 appdirs==1.4.4
