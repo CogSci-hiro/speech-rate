@@ -272,13 +272,15 @@ rule behavioural:
         ))
 
 
-def eeg_command(subcommand, level, index, validation, manifest, extra=""):
+def eeg_command(
+    subcommand, level, index, validation, manifest, extra="", workers=WORKERS
+):
     return (
         f"{PYTHON!r} -m rate.cli.main {subcommand} --config {BASE_CONFIG!r} "
         f"--canonical-metadata {str(metadata_path('canonical_metadata.parquet'))!r} "
         f"--epoch-index {str(index)!r} --epoch-validation {str(validation)!r} "
         f"--epoch-manifest {str(manifest)!r} --level {level} --batch-size {BATCH} "
-        f"--permutation-workers {WORKERS} {extra} --execute-study"
+        f"--permutation-workers {workers} {extra} --execute-study"
     )
 
 
@@ -295,11 +297,11 @@ rule primary_intermediate:
         state=STATE / "primary_intermediate.json"
     log:
         LOGS / "primary_intermediate.log"
-    threads: 5
+    threads: 1
     params:
         command=lambda wildcards, input: eeg_command(
             "cercor-run-self-rate-eeg", "intermediate", input.index,
-            input.validation, input.manifest
+            input.validation, input.manifest, workers=1
         ),
         resume=(
             f"intermediate/{PRIMARY_INTERMEDIATE_ID}/manifests/"
