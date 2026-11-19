@@ -6,6 +6,7 @@ import copy
 import json
 import os
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -122,6 +123,38 @@ def test_compatibility_proof_hashes_metadata_semantics(monkeypatch) -> None:
     monkeypatch.setattr(behavioural, "EXPECTED_PRODUCER_CONFIG_SHA256", changed_hash)
     with pytest.raises(RevisionConfigError, match="semantics changed"):
         behavioural.build_compatibility_proof(changed, config)
+
+
+def test_compatibility_proof_allows_only_declared_output_relocation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output_root = tmp_path / "output" / "cercor_revision_2026"
+    monkeypatch.setenv("RATE_REPRO_OUTPUT_ROOT", str(output_root))
+    monkeypatch.setenv("RATE_REPRO_PROTECTED_ROOTS", str(tmp_path / "protected"))
+    monkeypatch.setenv("RATE_REPRO_REPOSITORY_ROOT", str(Path.cwd().resolve()))
+    monkeypatch.setenv("RATE_REPRO_EXECUTION", "1")
+    config = load_cercor_revision_config(CONFIG)
+    snapshot = config.snapshot()
+    producer_hash = configuration_hash(snapshot)
+    manifest = {
+        "configuration": {"sha256": producer_hash, "snapshot": snapshot},
+        "git": {"dirty": False},
+        "selected_events": {
+            "ordered_event_ids_sha256": behavioural.EXPECTED_ORDERED_EVENT_IDS_SHA256,
+            "total_trials": behavioural.EXPECTED_PRIMARY_ROWS,
+        },
+    }
+
+    proof = behavioural.build_compatibility_proof(manifest, config)
+
+    assert proof["compatible"] is True
+    assert proof["all_configuration_changes"] == ["paths.revised_output_root"]
+
+    invalid = copy.deepcopy(config.operational_overrides)
+    invalid["effective_value"] = str(tmp_path / "different")
+    invalid_config = replace(config, operational_overrides=invalid)
+    with pytest.raises(RevisionConfigError, match="not the declared"):
+        behavioural.build_compatibility_proof(manifest, invalid_config)
 
 
 def test_r_backend_parses_and_freezes_sequential_controls() -> None:

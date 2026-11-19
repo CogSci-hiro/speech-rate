@@ -374,7 +374,24 @@ def build_compatibility_proof(
             "Pre-existing behavioural analysis settings changed after metadata production."
         )
     changed_paths = _changed_paths(producer_revision, current_revision)
+    relocated_output_path = "paths.revised_output_root"
+    if relocated_output_path in changed_paths:
+        relocation = config.operational_overrides
+        producer_output_root = producer_revision["paths"]["revised_output_root"]
+        consumer_output_root = current_revision["paths"]["revised_output_root"]
+        valid_relocation = (
+            relocation.get("kind") == "isolated_reproduction_output_root"
+            and relocation.get("scientific_settings_changed") is False
+            and producer_output_root == relocation.get("frozen_source_value")
+            and consumer_output_root == relocation.get("effective_value")
+        )
+        if not valid_relocation:
+            raise RevisionConfigError(
+                "Producer/consumer output-root change is not the declared isolated "
+                "reproduction relocation."
+            )
     allowed_prefixes = (
+        relocated_output_path,
         "inference.permutation_scheme",
         "behavioural.inference_controls_amendment",
         "behavioural.optimiser",
@@ -428,6 +445,7 @@ def build_compatibility_proof(
         "all_configuration_changes": changed_paths,
         "all_configuration_changes_allowed": True,
         "allowed_post_production_changes": [
+            "declared isolated reproduction output-root relocation",
             "uniform cyclic permutation amendment (EEG inference only)",
             "behavioural optimizer, convergence, singularity, inference-reporting, and diagnostic implementation controls",
             "withdrawal marker for non-frozen standalone lag-2 comparisons",
