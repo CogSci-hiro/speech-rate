@@ -107,10 +107,12 @@ SENSITIVITY_EPOCH_RUNS = {
 SENSITIVITY_EPOCH_IDENTITIES = {
     "sensitivity_early_baseline": {
         "epoch_index_sha256": "954d29385b599c761579e50f86a9d3f70348d191a6b16f7109b6afbaa284e67b",
+        "epoch_index_scientific_sha256": "12e42a3f666e9219e8b6e18ad5765ac47bd7a7cde72874c21e571d342b9ed2ae",
         "epoch_data_sha256": "ff90ad0709ef3d98f9b5353b904993b2408aed4259c6744fa562e8854ce715f6",
     },
     "sensitivity_preonset_detrend": {
         "epoch_index_sha256": "9358dd341ece04c3917f1153bb52105f4c4b93e1247d78b72fec183ecfa34f5f",
+        "epoch_index_scientific_sha256": "4ab18a114289d6930f25091c94c8c86517aeeea45e12c7278a8d4465ac134e58",
         "epoch_data_sha256": "2549a8760b32187fc76fadda1b3b3c98597ce4ac5901477ca78efe12a7619321",
     },
 }
@@ -1332,6 +1334,9 @@ def run_rate_eeg_gatekeeper(
                 transformation_validation=transformation,
                 variant=preprocessing_variant,
                 expected_epoch_index_sha256=identities["epoch_index_sha256"],
+                expected_epoch_index_scientific_sha256=identities[
+                    "epoch_index_scientific_sha256"
+                ],
                 expected_epoch_data_sha256=identities["epoch_data_sha256"],
             )
             producer_qualification = _validate_sensitivity_producer(

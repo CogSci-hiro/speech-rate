@@ -22,6 +22,7 @@ from scipy.sparse.csgraph import connected_components
 from rate.revision.config import RevisionConfig, RevisionConfigError
 from rate.revision.epochs import (
     epoch_index_hash,
+    epoch_index_scientific_hash,
     numeric_array_hash,
     update_ordered_data_hash,
 )
@@ -53,6 +54,9 @@ EXPECTED_CHANNEL_ORDER_SHA256 = (
 )
 EXPECTED_EPOCH_INDEX_SHA256 = (
     "ba61254d85fc230246882404409454129d57c98137d7b0f547e76b3729beaa23"
+)
+EXPECTED_EPOCH_INDEX_SCIENTIFIC_SHA256 = (
+    "adb5791e6d64fddd660549afb08a5e3cf90bf0cc56e6de5fbaab7d089010eced"
 )
 
 
@@ -478,6 +482,9 @@ def validate_primary_epoch_inputs(
         transformation_validation=transformation_validation,
         variant="primary_no_epoch_correction",
         expected_epoch_index_sha256=EXPECTED_EPOCH_INDEX_SHA256,
+        expected_epoch_index_scientific_sha256=(
+            EXPECTED_EPOCH_INDEX_SCIENTIFIC_SHA256
+        ),
         expected_epoch_data_sha256=EXPECTED_PRIMARY_EPOCH_DATA_SHA256,
     )
 
@@ -489,6 +496,7 @@ def validate_epoch_inputs(
     transformation_validation: Mapping[str, Any],
     variant: str,
     expected_epoch_index_sha256: str,
+    expected_epoch_index_scientific_sha256: str,
     expected_epoch_data_sha256: str,
 ) -> Mapping[str, Any]:
     """Prove row, geometry, channel, variant, and transformed-data identities."""
@@ -498,8 +506,18 @@ def validate_epoch_inputs(
         raise RevisionConfigError(
             "Epoch index rows do not match canonical metadata order."
         )
-    if epoch_index_hash(epoch_index) != expected_epoch_index_sha256:
+    observed_epoch_index_sha256 = epoch_index_hash(epoch_index)
+    observed_scientific_sha256 = epoch_index_scientific_hash(epoch_index)
+    relocated_epoch_paths = observed_epoch_index_sha256 != expected_epoch_index_sha256
+    if relocated_epoch_paths and (
+        os.environ.get("RATE_REPRO_CHECKOUT_VERIFIED") != "1"
+        or observed_scientific_sha256 != expected_epoch_index_scientific_sha256
+    ):
         raise RevisionConfigError("Ordered epoch-index hash changed.")
+    if not relocated_epoch_paths and (
+        observed_scientific_sha256 != expected_epoch_index_scientific_sha256
+    ):
+        raise RevisionConfigError("Ordered epoch-index scientific hash changed.")
     if not np.array_equal(
         epoch_index["global_epoch_index"].to_numpy(dtype=int),
         np.arange(EXPECTED_OBSERVATIONS),
@@ -541,7 +559,15 @@ def validate_epoch_inputs(
         raise RevisionConfigError("Epoch canonical-table identity changed.")
     if hashes["ordered_event_ids_after"] != EXPECTED_ORDERED_EVENT_IDS_SHA256:
         raise RevisionConfigError("Epoch ordered event identity changed.")
-    if hashes["ordered_epoch_index_after_serialization"] != expected_epoch_index_sha256:
+    expected_validation_index_sha256 = (
+        observed_epoch_index_sha256
+        if relocated_epoch_paths
+        else expected_epoch_index_sha256
+    )
+    if (
+        hashes["ordered_epoch_index_after_serialization"]
+        != expected_validation_index_sha256
+    ):
         raise RevisionConfigError("Epoch validation index identity changed.")
     if (
         hashes["ordered_reloaded_data_sha256"] != expected_epoch_data_sha256
@@ -581,7 +607,10 @@ def validate_epoch_inputs(
         "variant": variant,
         "canonical_table_sha256": EXPECTED_CANONICAL_TABLE_SHA256,
         "ordered_event_ids_sha256": EXPECTED_ORDERED_EVENT_IDS_SHA256,
-        "ordered_epoch_index_sha256": expected_epoch_index_sha256,
+        "ordered_epoch_index_sha256": observed_epoch_index_sha256,
+        "historical_ordered_epoch_index_sha256": expected_epoch_index_sha256,
+        "ordered_epoch_index_scientific_sha256": observed_scientific_sha256,
+        "epoch_file_paths_relocated": relocated_epoch_paths,
         "epoch_data_sha256": expected_epoch_data_sha256,
         "primary_epoch_data_sha256": (
             expected_epoch_data_sha256

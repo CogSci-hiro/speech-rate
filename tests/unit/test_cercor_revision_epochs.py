@@ -19,6 +19,7 @@ from rate.revision.epochs import (
     build_time_geometry,
     channel_order_hash,
     epoch_index_hash,
+    epoch_index_scientific_hash,
     future_information_diagnostic,
     numeric_array_hash,
     resolve_source_inventory,
@@ -125,6 +126,28 @@ def test_hashes_include_channel_order_shape_and_time_values(geometry) -> None:
     )
     index = pd.DataFrame({"event_id": ["a", "b"], "sample": [1, 2]})
     assert epoch_index_hash(index) != epoch_index_hash(index.iloc[::-1])
+
+
+def test_epoch_index_scientific_hash_excludes_only_relocatable_path() -> None:
+    original = pd.DataFrame(
+        {
+            "event_id": ["a", "b"],
+            "source_event_sample": [10, 20],
+            "epoch_file": ["/old/sub-1.fif", "/old/sub-2.fif"],
+        }
+    )
+    relocated = original.copy()
+    relocated["epoch_file"] = ["/new/sub-1.fif", "/new/sub-2.fif"]
+    changed = relocated.copy()
+    changed.loc[0, "source_event_sample"] = 11
+
+    assert epoch_index_hash(original) != epoch_index_hash(relocated)
+    assert epoch_index_scientific_hash(original) == epoch_index_scientific_hash(
+        relocated
+    )
+    assert epoch_index_scientific_hash(original) != epoch_index_scientific_hash(
+        changed
+    )
 
 
 def test_serialization_preserves_data_time_channels_and_metadata(

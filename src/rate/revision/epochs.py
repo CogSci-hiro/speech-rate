@@ -84,6 +84,13 @@ def epoch_index_hash(table: pd.DataFrame) -> str:
     return hashlib.sha256(buffer.getvalue().encode("utf-8")).hexdigest()
 
 
+def epoch_index_scientific_hash(table: pd.DataFrame) -> str:
+    """Hash epoch-index content while excluding the relocatable file path."""
+    if "epoch_file" not in table.columns:
+        raise RevisionConfigError("Ordered epoch index lacks epoch_file.")
+    return epoch_index_hash(table.drop(columns=["epoch_file"]))
+
+
 def update_ordered_data_hash(
     digest: Any, event_ids: Sequence[str], data: np.ndarray
 ) -> None:
