@@ -42,6 +42,7 @@ from rate.revision.eeg_gatekeeper import (
 from rate.revision.epochs import load_and_validate_canonical_metadata, numeric_array_hash
 from rate.revision.metadata import event_id_set_hash, ordered_id_hash
 from rate.revision.paths import RevisionOutputGuard
+from rate.revision.provenance import execution_branch_allowed
 from rate.revision.identity import RunLevel
 from rate.revision.permutation import (
     SCHEDULE_ALGORITHM,
@@ -521,8 +522,8 @@ def run(args: Namespace, config: Mapping[str, Any] | None = None) -> int:
         print(json.dumps(plan, indent=2, sort_keys=True))
         return 0
     git = capture_git_state(Path.cwd())
-    if git.dirty or git.branch != "revision/cercor-major-2026":
-        raise RevisionConfigError("Study execution requires the clean revision branch.")
+    if git.dirty or not execution_branch_allowed(git):
+        raise RevisionConfigError("Study execution requires a clean authorized execution branch.")
     outputs["manifest"].parent.mkdir(parents=True, exist_ok=True)
     outputs["compatibility.json"].parent.mkdir(parents=True, exist_ok=True)
     if extension_qualification is not None:

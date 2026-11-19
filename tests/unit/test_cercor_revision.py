@@ -695,3 +695,31 @@ def test_definitive_dirty_git_state_fails_closed(tmp_path: Path) -> None:
     assert not plan.qualifies
     assert any("dirty" in failure for failure in plan.failures)
     assert not any("backend status" in failure for failure in plan.failures)
+
+
+def test_definitive_reproduction_branch_requires_verified_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _temporary_config(tmp_path)
+    reproduction = GitState(
+        commit_hash="b" * 40,
+        branch="codex/reproducibility-refactor-v1",
+        detached=False,
+        dirty=False,
+        dirty_files=(),
+        dirty_diff_sha256=None,
+    )
+    kwargs = {
+        "config": config,
+        "spec": _spec(level=RunLevel.DEFINITIVE),
+        "repository_root": Path.cwd(),
+        "input_paths": [config.source_path],
+        "output_names": ["sensor_time_statistics.npy"],
+        "git_state": reproduction,
+    }
+
+    assert not plan_revision_run(**kwargs).qualifies
+    monkeypatch.setenv("RATE_REPRO_EXECUTION", "1")
+    monkeypatch.setenv("RATE_REPRO_CHECKOUT_VERIFIED", "1")
+
+    assert plan_revision_run(**kwargs).qualifies

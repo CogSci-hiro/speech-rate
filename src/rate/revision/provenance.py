@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import platform
 import socket
 import subprocess
@@ -44,6 +45,8 @@ PROVENANCE_PACKAGES = (
     "scikit-learn",
     "statsmodels",
 )
+HISTORICAL_EXECUTION_BRANCH = "revision/cercor-major-2026"
+REPRODUCTION_BRANCH_PREFIX = "codex/reproducibility-"
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,25 @@ class GitState:
         payload = asdict(self)
         payload["dirty_files"] = list(self.dirty_files)
         return payload
+
+
+def execution_branch_allowed(state: GitState | Mapping[str, Any]) -> bool:
+    """Allow the historical branch or a pre-verified isolated reproduction branch."""
+    if isinstance(state, Mapping):
+        branch = state.get("branch")
+        detached = bool(state.get("detached"))
+    else:
+        branch = state.branch
+        detached = state.detached
+    if not detached and branch == HISTORICAL_EXECUTION_BRANCH:
+        return True
+    return bool(
+        not detached
+        and isinstance(branch, str)
+        and branch.startswith(REPRODUCTION_BRANCH_PREFIX)
+        and os.environ.get("RATE_REPRO_EXECUTION") == "1"
+        and os.environ.get("RATE_REPRO_CHECKOUT_VERIFIED") == "1"
+    )
 
 
 @dataclass(frozen=True)
@@ -364,8 +386,11 @@ def assert_definitive_manifest_ready(payload: Mapping[str, Any]) -> None:
     git = payload["git"]
     if git["dirty"]:
         failures.append("Definitive runs require a clean Git worktree.")
-    if git["detached"] or git["branch"] != "revision/cercor-major-2026":
-        failures.append("Definitive runs require branch revision/cercor-major-2026.")
+    if not execution_branch_allowed(git):
+        failures.append(
+            "Definitive runs require the historical revision branch or a verified "
+            "isolated reproduction branch."
+        )
     if any(not item["exists"] for item in payload["inputs"]):
         failures.append("A required definitive input is missing.")
     selected = payload["selected_events"]

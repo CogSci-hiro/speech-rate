@@ -485,6 +485,8 @@ def run_stage(
     """Run one frozen CLI and publish a Snakemake state record on success."""
     _, paths = load_reproduction_config(config_path)
     environment = execution_environment(config_path)
+    assert_isolated_v1_checkout(paths.repository_root)
+    environment["RATE_REPRO_CHECKOUT_VERIFIED"] = "1"
     if not output_override:
         environment.pop("RATE_REPRO_OUTPUT_ROOT", None)
     log = Path(log_path)

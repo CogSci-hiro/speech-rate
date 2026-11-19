@@ -51,6 +51,7 @@ from rate.revision.eeg_gatekeeper import (
 )
 from rate.revision.epochs import load_and_validate_canonical_metadata, numeric_array_hash
 from rate.revision.metadata import event_id_set_hash, ordered_id_hash
+from rate.revision.provenance import execution_branch_allowed
 from rate.revision.paths import RevisionOutputGuard
 from rate.revision.identity import RunLevel
 from rate.revision.permutation import (
@@ -285,7 +286,7 @@ def _require_single_thread_environment() -> None:
 def _require_clean_revision_commit(git, repository: Path) -> None:
     if git.dirty:
         raise RevisionConfigError("Study execution requires a clean runtime checkout.")
-    if git.branch == "revision/cercor-major-2026":
+    if execution_branch_allowed(git):
         return
     if not git.detached:
         raise RevisionConfigError("Study execution requires revision/cercor-major-2026.")

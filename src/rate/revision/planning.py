@@ -13,6 +13,7 @@ from rate.revision.provenance import (
     GitState,
     InputIdentity,
     capture_git_state,
+    execution_branch_allowed,
     identify_input,
 )
 
@@ -110,9 +111,10 @@ def plan_revision_run(
             failures.append(message)
         else:
             warnings.append(message)
-    if state.detached or state.branch != "revision/cercor-major-2026":
+    if not execution_branch_allowed(state):
         message = (
-            f"Git branch is {state.branch!r}; expected 'revision/cercor-major-2026'."
+            f"Git branch is {state.branch!r}; expected the historical revision branch "
+            "or a verified isolated reproduction branch."
         )
         if spec.permutation_level is RunLevel.DEFINITIVE:
             failures.append(message)

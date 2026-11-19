@@ -13,7 +13,7 @@ import pandas as pd
 from rate.revision.crossed_alignment import _source_inventory_table, default_input_paths
 from rate.revision.epochs import load_and_validate_canonical_metadata
 from rate.revision.metadata import load_shifted_annotation_intervals
-from rate.revision.provenance import capture_git_state, sha256_file, utc_now
+from rate.revision.provenance import capture_git_state, execution_branch_allowed, sha256_file, utc_now
 from rate.revision.self_rate_production_followups import CONFIG_PATH, CONFIG_SHA256, load_followup_config, preparation_outputs, preparation_root, prepare_prospective_specificity, prepare_within_between
 from rate.util import write_parquet_dataframe
 
@@ -55,7 +55,7 @@ def run(args: Namespace, config=None) -> int:
     plan = {"status": "ready", "configuration_sha256": CONFIG_SHA256, "protected_root": str(root), "outputs": {k:str(v) for k,v in outputs.items()}, "metadata_only": True, "eeg_access": False}
     if args.dry_run or not args.execute: print(json.dumps(plan,indent=2,sort_keys=True)); return 0
     git = capture_git_state(Path.cwd())
-    if git.dirty or git.branch != "revision/cercor-major-2026": raise RuntimeError("Preparation requires the clean revision branch.")
+    if git.dirty or not execution_branch_allowed(git): raise RuntimeError("Preparation requires a clean authorized execution branch.")
     if any(path.exists() for path in outputs.values()): raise RuntimeError("Refusing to overwrite existing follow-up preparation.")
     canonical = load_and_validate_canonical_metadata(paths.canonical); annotations = load_shifted_annotation_intervals(pd.read_csv(paths.events)); inventory = _source_inventory_table(paths.source_inventory)
     within, within_audit = prepare_within_between(canonical); prospective, selection, prospective_audit = prepare_prospective_specificity(canonical, annotations, inventory)
