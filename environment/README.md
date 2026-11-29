@@ -5,23 +5,24 @@ R 4.5.3. `requirements-reproducibility.lock.txt` is the exact Python package
 inventory used for the bounded validation. Create a clean environment with:
 
 ```bash
-python3.14 -m venv .venv-reproduce
-.venv-reproduce/bin/pip install -r environment/requirements-reproducibility.lock.txt
-.venv-reproduce/bin/pip install --no-deps -e .
-PYTHONPATH=src .venv-reproduce/bin/python environment/verify_environment.py
+python3.14 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r environment/requirements-reproducibility.lock.txt
+python -m pip install --no-deps -e .
+PYTHONPATH=src python environment/verify_environment.py
 ```
 
 `r-packages-reproducibility.lock.tsv` records the exact R package closure used
 by the behavioural gatekeeper. The versions are historically evidenced and
 were re-checked in the local R 4.5.3 installation. Build them from exact CRAN
-source versions into a new empty library and source cache with:
+source versions into a new empty library and source cache. These locations
+match the default used by the reproduction setup command:
 
 ```bash
-mkdir -p /absolute/path/to/isolated-R-library \
-  /absolute/path/to/R-source-cache
+speech_rate_r_env="$HOME/.local/share/speech-rate/environment/R-4.5.3"
+mkdir -p "$speech_rate_r_env/library" "$speech_rate_r_env/source-cache"
 Rscript environment/install_r_environment.R \
-  /absolute/path/to/isolated-R-library \
-  /absolute/path/to/R-source-cache
+  "$speech_rate_r_env/library" "$speech_rate_r_env/source-cache"
 ```
 
 The installer selects CRAN Archive when the current repository has advanced,
@@ -31,8 +32,8 @@ cache and manifest should be retained with the run. An existing non-empty
 library is rejected to prevent mixed environments. To recheck it independently:
 
 ```bash
-R_LIBS_USER=/absolute/path/to/isolated-R-library \
-R_LIBS_SITE=/absolute/path/to/isolated-R-library \
+R_LIBS_USER="$speech_rate_r_env/library" \
+R_LIBS_SITE="$speech_rate_r_env/library" \
   Rscript environment/verify_r_environment.R
 ```
 

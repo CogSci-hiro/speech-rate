@@ -2,8 +2,8 @@
 
 ## Scope and provenance
 
-The workflow was constructed from the preservation snapshot at
-`/Volumes/workdata/archive/speech-rate-preservation-20261118/`. Its Git base is
+The workflow was constructed from the verified preservation snapshot described
+in the [production records](production/README.md). Its Git base is
 the verified v1 numerical-evidence commit
 `0af0fbbee7ea64fd78bd7abb549feca5a7c7ede0`. Additional code changes are limited
 to orchestration, path relocation, provenance compatibility, and tests. No
@@ -29,8 +29,35 @@ column is exactly unchanged, then checks:
 
 ## Configuration and isolation
 
-Copy `config/reproducibility.example.yaml` to the ignored
-`config/reproducibility.local.yaml`. All values must be absolute paths.
+Set up and activate the [locked environment](../environment/README.md). From
+the repository root, run:
+
+```bash
+python -m rate.reproducibility configure --snapshot-root /path/to/verified-snapshot
+snakemake --cores 5 --dry-run reproduce
+snakemake --cores 5 reproduce
+```
+
+`configure` derives the input directories from the standard preservation
+layout and writes the existing expanded format to
+`config/reproducibility.local.yaml`. It checks the archive directory layout
+and separation from protected paths without copying data or creating run
+directories. Snakemake verifies the actual inputs and environment before
+analysis.
+
+By default, work and outputs live under
+`~/.local/share/speech-rate/runs/accepted-v1/{work,output}`, and the locked R
+library lives at `~/.local/share/speech-rate/environment/R-4.5.3/library`.
+Use `--run-root /path/to/new-run` if those defaults are on an unsuitable or
+low-space filesystem. Use a mounted native filesystem with at least 50 GiB of
+free space for the run, and supply `--r-library-root /path/to/library` only if
+you installed the locked R packages elsewhere.
+
+Setup refuses to replace an existing config or select a nonempty work/output
+directory. **To resume, reuse the original checkout and config**. Do not
+regenerate paths for an existing run. For an archive with a different layout,
+copy [the expanded example](../config/reproducibility.example.yaml) to
+`config/reproducibility.local.yaml` and fill in the absolute paths manually.
 
 | Root | Role | May workflow write? |
 |---|---|---:|

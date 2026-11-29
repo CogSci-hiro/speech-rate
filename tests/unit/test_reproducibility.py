@@ -58,6 +58,98 @@ def test_root_validation_rejects_protected_output(tmp_path: Path) -> None:
         reproducibility.load_reproduction_config(config)
 
 
+@pytest.fixture
+def standard_snapshot(tmp_path: Path) -> Path:
+    snapshot = tmp_path / "preserved study"
+    for relative in (
+        "evidence/speech-rate-finalising/cercor_revision_2026",
+        "inputs/hyperscanning-working-annotations",
+        "inputs/hyperscanning-bids",
+        "inputs/precomputed_ica",
+    ):
+        (snapshot / relative).mkdir(parents=True)
+    return snapshot
+
+
+def test_configure_with_only_snapshot_root(
+    standard_snapshot: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    destination = tmp_path / "local.yaml"
+
+    settings = reproducibility.configure_reproduction(standard_snapshot, destination)
+    local_root = tmp_path / ".local" / "share" / "speech-rate"
+    run = local_root / "runs" / "accepted-v1"
+    library = local_root / "environment" / "R-4.5.3" / "library"
+
+    assert settings["r_library_root"] == str(library)
+    assert not local_root.exists()
+    library.mkdir(parents=True)
+    config, paths = reproducibility.load_reproduction_config(destination)
+    evidence = standard_snapshot / "evidence" / "speech-rate-finalising"
+    assert paths.snapshot_root == standard_snapshot
+    assert paths.evidence_root == evidence
+    assert paths.saved_results_root == evidence / "cercor_revision_2026"
+    assert paths.annotations_root == standard_snapshot / "inputs/hyperscanning-working-annotations"
+    assert paths.raw_bids_root == standard_snapshot / "inputs/hyperscanning-bids"
+    assert paths.ica_root == standard_snapshot / "inputs/precomputed_ica"
+    assert paths.work_root == run / "work"
+    assert paths.output_root == run / "output"
+    assert config["resources"] == {"permutation_workers": 5, "permutation_batch_size": 5}
+
+    original = destination.read_bytes()
+    with pytest.raises(reproducibility.ReproductionError, match="already exists"):
+        reproducibility.configure_reproduction(standard_snapshot, destination)
+    assert destination.read_bytes() == original
+
+
+def test_configure_separates_run_and_library_overrides(
+    standard_snapshot: Path, tmp_path: Path,
+) -> None:
+    run = tmp_path / "another run"
+    library = tmp_path / "existing library"
+    library.mkdir()
+    destination = tmp_path / "local.yaml"
+    reproducibility.configure_reproduction(
+        standard_snapshot, destination, run_root=run, r_library_root=library,
+    )
+
+    _, paths = reproducibility.load_reproduction_config(destination)
+    assert paths.work_root == run / "work"
+    assert paths.output_root == run / "output"
+    assert paths.r_library_root == library
+    assert not run.exists()
+
+
+def test_configure_rejects_missing_or_unsafe_roots(
+    standard_snapshot: Path, tmp_path: Path,
+) -> None:
+    destination = tmp_path / "local.yaml"
+    for snapshot, run, error in (
+        (tmp_path / "missing", tmp_path / "run", "Required preserved roots"),
+        (standard_snapshot, standard_snapshot / "run", "overlaps protected"),
+    ):
+        with pytest.raises(reproducibility.ReproductionError, match=error):
+            reproducibility.configure_reproduction(snapshot, destination, run_root=run)
+        assert not destination.exists()
+
+    protected_config = standard_snapshot / "local.yaml"
+    with pytest.raises(reproducibility.ReproductionError, match="may not be in protected"):
+        reproducibility.configure_reproduction(
+            standard_snapshot, protected_config, run_root=tmp_path / "run",
+        )
+    assert not protected_config.exists()
+
+    work = tmp_path / "existing run" / "work"
+    work.mkdir(parents=True)
+    (work / "checkpoint").touch()
+    with pytest.raises(reproducibility.ReproductionError, match="must be new or empty"):
+        reproducibility.configure_reproduction(
+            standard_snapshot, destination, run_root=work.parent,
+        )
+    assert not destination.exists()
+
+
 def test_execution_environment_isolated_from_user_state(tmp_path: Path) -> None:
     config, roots = _config(tmp_path)
 

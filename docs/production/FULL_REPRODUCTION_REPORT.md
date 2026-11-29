@@ -1,9 +1,11 @@
 # Full accepted-v1 reproduction report
 
-Status: **PREPARED — scientific execution not yet launched**
+Status: **IN PROGRESS — final comparisons pending**
 
-This report is updated from evidence produced by the full workflow. Until every
-required row passes, it must not be read as a claim of full reproduction.
+The definitive rerun is active. This documentation update did not inspect,
+interact with, or infer progress from that run. This report will be completed
+from workflow-produced evidence after the run exits. Until every required row
+passes, it must not be read as a claim of full reproduction.
 
 ## Execution identity
 
@@ -16,7 +18,7 @@ required row passes, it must not be read as a claim of full reproduction.
 - Run root: `/Volumes/workdata/reproductions/speech-rate-v1-20261119`
 - Work root: `/Volumes/workdata/reproductions/speech-rate-v1-20261119/work`
 - Output root: `/Volumes/workdata/reproductions/speech-rate-v1-20261119/output`
-- Intended command: `/private/tmp/speech-rate-repro-env-test/bin/snakemake --cores 5 reproduce`
+- Launch command: `/private/tmp/speech-rate-repro-env-test/bin/snakemake --cores 5 reproduce`
 
 No push, tag, merge, release, or publication is authorized by this run.
 
@@ -108,9 +110,11 @@ immutability merely from separate output paths.
 
 ## Runtime and interruptions
 
-Not started. Historical evidence predicts 130–170 wall-clock hours. The final
-report will record launch/completion times, process identifiers, restarts,
-checkpoint recovery, measured disk growth, and available resource metrics.
+In progress. No progress percentage or ETA is asserted here because this
+documentation-only update did not inspect the active process, logs,
+checkpoints, or outputs. The final report will record launch/completion times,
+process identifiers, restarts, checkpoint recovery, measured disk growth, and
+available resource metrics from workflow-produced evidence.
 
 ## Result comparisons
 

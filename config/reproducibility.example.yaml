@@ -1,13 +1,14 @@
 reproducibility:
   schema_version: 1
 
-  # Verified preservation snapshot. This remains read-only.
-  snapshot_root: "/Volumes/workdata/archive/speech-rate-preservation-20261118"
-  evidence_root: "/Volumes/workdata/archive/speech-rate-preservation-20261118/evidence/speech-rate-finalising"
-  annotations_root: "/Volumes/workdata/archive/speech-rate-preservation-20261118/inputs/hyperscanning-working-annotations"
-  raw_bids_root: "/Volumes/workdata/archive/speech-rate-preservation-20261118/inputs/hyperscanning-bids"
-  ica_root: "/Volumes/workdata/archive/speech-rate-preservation-20261118/inputs/precomputed_ica"
-  saved_results_root: "/Volumes/workdata/archive/speech-rate-preservation-20261118/evidence/speech-rate-finalising/cercor_revision_2026"
+  # Expanded format for custom layouts. For the standard layout, use
+  # python -m rate.reproducibility configure --snapshot-root /path/to/snapshot
+  snapshot_root: "/path/to/snapshot"
+  evidence_root: "/path/to/snapshot/evidence/speech-rate-finalising"
+  annotations_root: "/path/to/snapshot/inputs/hyperscanning-working-annotations"
+  raw_bids_root: "/path/to/snapshot/inputs/hyperscanning-bids"
+  ica_root: "/path/to/snapshot/inputs/precomputed_ica"
+  saved_results_root: "/path/to/snapshot/evidence/speech-rate-finalising/cercor_revision_2026"
 
   # Replace both paths with new, empty, authorized locations on a native
   # filesystem. They must be disjoint from the repository and all inputs.

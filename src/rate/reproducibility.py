@@ -34,6 +34,13 @@ EXPECTED_TARGETS = {
     "partner_rate": 1000,
     "retained_self_rate_sensitivities": 1000,
 }
+SNAPSHOT_SUBPATHS = {
+    "evidence_root": "evidence/speech-rate-finalising",
+    "annotations_root": "inputs/hyperscanning-working-annotations",
+    "raw_bids_root": "inputs/hyperscanning-bids",
+    "ica_root": "inputs/precomputed_ica",
+    "saved_results_root": "evidence/speech-rate-finalising/cercor_revision_2026",
+}
 THREAD_ENVIRONMENT = {
     "OMP_NUM_THREADS": "1",
     "OPENBLAS_NUM_THREADS": "1",
@@ -109,6 +116,12 @@ def load_reproduction_config(path: Path | str) -> tuple[dict[str, Any], Reproduc
     if not isinstance(payload, Mapping) or set(payload) != {"reproducibility"}:
         raise ReproductionError("Local config must contain only a reproducibility root.")
     config = dict(payload["reproducibility"] or {})
+    paths = _reproduction_paths(config)
+    _validate_roots(paths)
+    return config, paths
+
+
+def _reproduction_paths(config: Mapping[str, Any]) -> ReproductionPaths:
     if config.get("schema_version") != 1:
         raise ReproductionError("Unsupported reproducibility schema_version.")
 
@@ -123,7 +136,7 @@ def load_reproduction_config(path: Path | str) -> tuple[dict[str, Any], Reproduc
     saved = _resolved(config.get("saved_results_root"), label="saved_results_root")
     r_library = _resolved(config.get("r_library_root"), label="r_library_root")
     revision = output / REVISION_NAMESPACE
-    paths = ReproductionPaths(
+    return ReproductionPaths(
         repository_root=repository,
         snapshot_root=snapshot,
         evidence_root=evidence,
@@ -136,11 +149,11 @@ def load_reproduction_config(path: Path | str) -> tuple[dict[str, Any], Reproduc
         saved_results_root=saved,
         r_library_root=r_library,
     )
-    _validate_roots(paths)
-    return config, paths
 
 
-def _validate_roots(paths: ReproductionPaths) -> None:
+def _validate_roots(
+    paths: ReproductionPaths, *, require_r_library: bool = True
+) -> None:
     required_dirs = {
         "snapshot_root": paths.snapshot_root,
         "evidence_root": paths.evidence_root,
@@ -150,7 +163,7 @@ def _validate_roots(paths: ReproductionPaths) -> None:
         "saved_results_root": paths.saved_results_root,
     }
     missing = [f"{name}: {path}" for name, path in required_dirs.items() if not path.is_dir()]
-    if not paths.r_library_root.is_dir():
+    if require_r_library and not paths.r_library_root.is_dir():
         missing.append(f"r_library_root: {paths.r_library_root}")
     if missing:
         raise ReproductionError("Required preserved roots are missing:\n" + "\n".join(missing))
@@ -173,6 +186,64 @@ def _validate_roots(paths: ReproductionPaths) -> None:
             raise ReproductionError(
                 f"r_library_root may not be inside protected/output path {protected}."
             )
+
+
+def configure_reproduction(
+    snapshot_root: Path | str,
+    config_path: Path | str = "config/reproducibility.local.yaml",
+    *,
+    run_root: Path | str | None = None,
+    r_library_root: Path | str | None = None,
+) -> dict[str, str]:
+    """Write a new local config for the standard preservation layout."""
+    destination = Path(config_path).expanduser()
+    if destination.exists() or destination.is_symlink():
+        raise ReproductionError(f"Local config already exists; left unchanged: {destination}")
+
+    local_root = Path.home() / ".local" / "share" / "speech-rate"
+    snapshot = _resolved(str(snapshot_root), label="snapshot_root")
+    run = _resolved(
+        str(local_root / "runs" / "accepted-v1" if run_root is None else run_root),
+        label="run_root",
+    )
+    library = _resolved(
+        str(
+            local_root / "environment" / "R-4.5.3" / "library"
+            if r_library_root is None
+            else r_library_root
+        ),
+        label="r_library_root",
+    )
+    root_settings = {
+        "snapshot_root": str(snapshot),
+        **{name: str(snapshot / relative) for name, relative in SNAPSHOT_SUBPATHS.items()},
+        "work_root": str(run / "work"),
+        "output_root": str(run / "output"),
+        "r_library_root": str(library),
+    }
+    config = {
+        "schema_version": 1,
+        **root_settings,
+        "resources": {"permutation_workers": 5, "permutation_batch_size": 5},
+    }
+    paths = _reproduction_paths(config)
+    _validate_roots(paths, require_r_library=False)
+    if any(_is_relative_to(destination.resolve(), root) for root in paths.protected_roots):
+        raise ReproductionError(f"Local config may not be in protected inputs: {destination}")
+    for name in ("work_root", "output_root"):
+        target = Path(root_settings[name])
+        if target.is_symlink() or (
+            target.exists() and (not target.is_dir() or any(target.iterdir()))
+        ):
+            raise ReproductionError(
+                f"{name} must be new or empty for setup: {target}. "
+                "Choose a new --run-root or use the existing config to resume."
+            )
+
+    content = yaml.safe_dump({"reproducibility": config}, sort_keys=False)
+    with destination.open("x", encoding="utf-8") as stream:
+        stream.write(content)
+    return {"config": str(destination.resolve()), **root_settings}
 
 
 def execution_environment(config_path: Path | str) -> dict[str, str]:
@@ -702,6 +773,11 @@ def validate_frozen_specification() -> dict[str, Any]:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command_name", required=True)
+    configure = subparsers.add_parser("configure", help="Write a new local Snakemake config")
+    configure.add_argument("--snapshot-root", required=True)
+    configure.add_argument("--run-root")
+    configure.add_argument("--r-library-root")
+    configure.add_argument("--config", default="config/reproducibility.local.yaml")
     prepare = subparsers.add_parser("prepare-inputs")
     prepare.add_argument("--config", required=True)
     prepare.add_argument("--manifest", required=True)
@@ -727,7 +803,17 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
-        if args.command_name == "prepare-inputs":
+        if args.command_name == "configure":
+            payload = {
+                "status": "success",
+                **configure_reproduction(
+                    args.snapshot_root,
+                    args.config,
+                    run_root=args.run_root,
+                    r_library_root=args.r_library_root,
+                ),
+            }
+        elif args.command_name == "prepare-inputs":
             payload = prepare_inputs(args.config, args.manifest)
         elif args.command_name == "validate-config":
             _, paths = load_reproduction_config(args.config)
